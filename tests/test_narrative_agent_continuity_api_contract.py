@@ -146,6 +146,62 @@ def test_repeated_source_confirmation_is_semantically_idempotent(monkeypatch, tm
     assert repeated["continuity_projection"]["canonical_collection"]["member_occurrence_ids"] == ["nomi-audio-first"]
 
 
+def test_reopening_transcript_presenter_attribute_updates_same_mature_record(monkeypatch, tmp_path):
+    records = [status("video-a")]
+    install_project(monkeypatch, tmp_path, records)
+    payload = {
+        "analysis_id": "video-a",
+        "agent": "person track 37",
+        "modality": "transcript_audio",
+        "start_seconds": 68.2,
+        "end_seconds": 70.1,
+        "source_ref": "communications:68.200",
+        "evidence_id": "forensic-speaker:68.200:70.100",
+        "original_text": "If you feel yourself losing control?",
+        "transcript_text": "If you feel yourself losing control?",
+    }
+    first = asyncio.run(api_server.confirm_project_narrative_agent_evidence("project-one", payload))
+    updated = asyncio.run(api_server.confirm_project_narrative_agent_evidence(
+        "project-one", {**payload, "agent": "James Bond"}
+    ))
+
+    assert first["status"] == "saved"
+    assert updated["status"] == "updated"
+    corrections = records[0]["annotation_corrections"]["text_substitutions"]
+    assert len(corrections) == 1
+    assert corrections[0]["speaker_confirmation"] == "James Bond"
+    assert corrections[0]["maturity"] == "mature"
+    assert corrections[0]["master_schema_status"] == "mature_user_confirmation"
+
+
+def test_communication_attribute_correction_is_saved_and_updated_in_place(monkeypatch, tmp_path):
+    records = [status("video-a")]
+    install_project(monkeypatch, tmp_path, records)
+    payload = {
+        "analysis_id": "video-a",
+        "family_id": "sfl",
+        "record_id": "utt:1:sfl:theme",
+        "start_seconds": 10.0,
+        "end_seconds": 11.2,
+        "values": {"class": "marked topical theme"},
+    }
+    first = asyncio.run(api_server.save_project_communication_attribute_correction("project-one", payload))
+    updated = asyncio.run(api_server.save_project_communication_attribute_correction(
+        "project-one", {**payload, "values": {"evidence": "Theme: We; rheme: all have our secrets."}}
+    ))
+
+    assert first["status"] == "saved"
+    assert updated["status"] == "updated"
+    corrections = records[0]["annotation_corrections"]["communication_attribute_corrections"]
+    assert len(corrections) == 1
+    assert corrections[0]["values"] == {
+        "class": "marked topical theme",
+        "evidence": "Theme: We; rheme: all have our secrets.",
+    }
+    assert corrections[0]["maturity"] == "mature_user_correction"
+    assert updated["master_schema_status"] == "mature_user_confirmation"
+
+
 def test_mature_participation_rejects_reconfirmation_but_accepts_correction(monkeypatch, tmp_path):
     records = [status("video-a"), status("video-b")]
     install_project(monkeypatch, tmp_path, records)

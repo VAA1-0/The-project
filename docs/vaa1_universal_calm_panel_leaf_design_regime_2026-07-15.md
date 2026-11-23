@@ -24,6 +24,14 @@ object rather than presenting metadata as a wall of independent widgets.
    progression, ontology, evidence maturity, causal dependency, or an existing design contract.
 7. Missing or uncertain data remains a quiet local indication; it does not become a banner or an
    uppercase alarm.
+8. Every independently operated analysis feature owns its own disclosure row. Its controls, data,
+   actions, statuses and explanations stay inside that disclosure.
+9. Feature disclosures begin closed. Timelines, tables, metric groups, lenses, forms, decisions,
+   diagnostics and notices do not render as visible panel bodies until the analyst opens them.
+10. A closed disclosure may show one restrained count or state for orientation. It must not grow
+    into an always-visible card dashboard or badge wall.
+11. An explicit analyst action may open the directly requested inspector or result. It must not
+    expand unrelated sibling features or replace the analyst's current panel context.
 
 ## Current ordered exceptions
 
@@ -100,11 +108,17 @@ therefore begin closed where present:
 - audio prosody inside the Transcript leaf;
 - unavailable-output explanations.
 
+Where a panel contains several primary-capable work areas rather than one continuous canvas, each
+work area is treated as a feature-owned disclosure. The resting panel shows only the compact
+dropdown rows. The analyst chooses which timeline, table, lens, governance workspace or result to
+surface. Scope, maturity, search and sorting controls remain inside the feature they govern.
+
 The Download leaf was migrated from large export/file cards to four compact closed
 rows: Whole project, Per analysed video, Analysis files, and Some outputs are not available.
 
 ## Verification
 
-The frontend TypeScript check and 64 governance/architecture tests pass after the corrective
-pass. A regression test now requires record-level disclosures in Objects, OCR, and Expressions
-and closed section boundaries in Master Schema, Scene Cards, and Tools.
+The frontend TypeScript check and governance/architecture tests pass after the corrective pass. A
+regression test requires record-level disclosures in Objects, OCR, and Expressions; closed section
+boundaries in Master Schema, Scene Cards, and Tools; and feature-owned, collapsed-by-default
+dropdowns in multi-feature analysis panels.

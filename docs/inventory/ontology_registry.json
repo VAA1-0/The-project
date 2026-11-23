@@ -1,0 +1,454 @@
+{
+  "schema": "datascene.ontology_registry.v1",
+  "registry_version": "1.0.0",
+  "ontology_packs": [
+    {
+      "pack_id": "datascene.forensic.core",
+      "version": "1.0.0",
+      "title": "Datascene Forensic Upper Ontology",
+      "governance_status": "active",
+      "license": "CC-BY-4.0",
+      "scope_note": "Upper concepts for source-bound forensic observations and claims. The pack governs distinctions and inference ceilings; it does not identify natural persons or establish legal conclusions.",
+      "concepts": [
+        {
+          "concept_id": "record",
+          "preferred_label": "Record",
+          "definition": "A versioned Datascene information object with stable provenance.",
+          "concept_kind": "information_object",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": [],
+          "prohibited_inferences": ["A record is not the represented event or entity itself."]
+        },
+        {
+          "concept_id": "evidence_record",
+          "preferred_label": "Evidence record",
+          "definition": "A record that points to source material or a governed measurement relevant to a claim.",
+          "concept_kind": "information_object",
+          "broader_concept_ids": ["record"],
+          "epistemic_ceiling": "corroborated",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["source"],
+          "prohibited_inferences": ["Evidence relevance does not by itself establish the supported claim."]
+        },
+        {
+          "concept_id": "claim_record",
+          "preferred_label": "Claim record",
+          "definition": "A versioned proposition whose evidential support, opposition and epistemic status are explicitly represented.",
+          "concept_kind": "information_object",
+          "broader_concept_ids": ["record"],
+          "epistemic_ceiling": "hypothesized",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence"],
+          "prohibited_inferences": ["A stored claim is not automatically a confirmed finding."]
+        },
+        {
+          "concept_id": "source_observation",
+          "preferred_label": "Source observation",
+          "definition": "A source-timed or source-positioned registration without an interpretive assertion beyond what is directly available.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": ["evidence_record"],
+          "epistemic_ceiling": "observed",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["source", "time_or_position"],
+          "prohibited_inferences": ["Observation alone cannot establish a natural person, intention, causation or significance."]
+        },
+        {
+          "concept_id": "detector_output",
+          "preferred_label": "Detector output",
+          "definition": "A model-produced candidate associated with a bounded source region or interval.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": ["evidence_record"],
+          "epistemic_ceiling": "detected",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["source", "model_run"],
+          "prohibited_inferences": ["A detector label is not analyst authority or mature truth."]
+        },
+        {
+          "concept_id": "measurement",
+          "preferred_label": "Measurement",
+          "definition": "A value produced by a declared procedure, unit, source scope and calibration state.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": ["evidence_record"],
+          "epistemic_ceiling": "measured",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["source", "measurement_procedure"],
+          "prohibited_inferences": ["A measurement does not independently establish an interpretation."]
+        },
+        {
+          "concept_id": "corroborated_evidence",
+          "preferred_label": "Corroborated evidence",
+          "definition": "Evidence supported by distinct, non-duplicative evidence groups under a declared corroboration rule.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": ["evidence_record"],
+          "epistemic_ceiling": "corroborated",
+          "applicable_lenses": ["cross_lens"],
+          "required_anchor_kinds": ["independent_evidence_groups"],
+          "prohibited_inferences": ["Duplicate encodings of one event cannot be counted as independent corroboration."]
+        },
+        {
+          "concept_id": "occurrence",
+          "preferred_label": "Occurrence",
+          "definition": "Something represented as happening or being present within a bounded source scope.",
+          "concept_kind": "represented_phenomenon",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["time_or_position"],
+          "prohibited_inferences": ["An occurrence is not automatically continuous beyond its evidence scope."]
+        },
+        {
+          "concept_id": "narrative_agent_occurrence",
+          "preferred_label": "Narrative Agent occurrence",
+          "definition": "A source-bounded represented-agent occurrence supported by one or more recognition signals.",
+          "concept_kind": "represented_phenomenon",
+          "broader_concept_ids": ["occurrence"],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["source", "time_or_position", "recognition_evidence"],
+          "prohibited_inferences": ["A Narrative Agent occurrence does not establish a natural person."]
+        },
+        {
+          "concept_id": "object_occurrence",
+          "preferred_label": "Object occurrence",
+          "definition": "A source-bounded represented-object occurrence associated with visual, textual, auditory or analyst evidence.",
+          "concept_kind": "represented_phenomenon",
+          "broader_concept_ids": ["occurrence"],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["media", "behavior"],
+          "required_anchor_kinds": ["source", "time_or_position"],
+          "prohibited_inferences": ["Object continuity across shots requires separate continuity evidence."]
+        },
+        {
+          "concept_id": "communicative_occurrence",
+          "preferred_label": "Communicative occurrence",
+          "definition": "A source-bounded speech, writing, gesture or other communicative event.",
+          "concept_kind": "represented_phenomenon",
+          "broader_concept_ids": ["occurrence"],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication"],
+          "required_anchor_kinds": ["source", "time_or_position"],
+          "prohibited_inferences": ["Communicative function and intention require separately governed claims."]
+        },
+        {
+          "concept_id": "behavior_occurrence",
+          "preferred_label": "Behavior occurrence",
+          "definition": "A source-bounded represented action or patterned conduct attributed to an occurrence, not a stable personality trait.",
+          "concept_kind": "represented_phenomenon",
+          "broader_concept_ids": ["occurrence"],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["behavior"],
+          "required_anchor_kinds": ["source", "time_or_position", "actor_or_track"],
+          "prohibited_inferences": ["Observed behavior cannot by itself establish motive, diagnosis, deception or stable character."]
+        },
+        {
+          "concept_id": "descriptive_claim",
+          "preferred_label": "Descriptive claim",
+          "definition": "A claim limited to what is represented, detected or measured in a declared source scope.",
+          "concept_kind": "claim_kind",
+          "broader_concept_ids": ["claim_record"],
+          "epistemic_ceiling": "corroborated",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["evidence"],
+          "prohibited_inferences": ["Description must not silently introduce cause, intention or significance."]
+        },
+        {
+          "concept_id": "relational_claim",
+          "preferred_label": "Relational claim",
+          "definition": "A claim that two or more bounded occurrences, entities or records stand in a specified relation.",
+          "concept_kind": "claim_kind",
+          "broader_concept_ids": ["claim_record"],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["multiple_evidence_anchors"],
+          "prohibited_inferences": ["Temporal association alone does not establish causation."]
+        },
+        {
+          "concept_id": "causal_claim",
+          "preferred_label": "Causal claim",
+          "definition": "A claim that one represented condition or occurrence contributes causally to another under an explicit causal warrant.",
+          "concept_kind": "claim_kind",
+          "broader_concept_ids": ["relational_claim"],
+          "epistemic_ceiling": "hypothesized",
+          "applicable_lenses": ["behavior", "cross_lens"],
+          "required_anchor_kinds": ["multiple_evidence_anchors", "causal_warrant"],
+          "prohibited_inferences": ["Sequence, correlation or editing adjacency alone cannot establish causation."]
+        },
+        {
+          "concept_id": "intentional_claim",
+          "preferred_label": "Intentional claim",
+          "definition": "A claim concerning represented purpose, goal or intention with an explicit inferential basis.",
+          "concept_kind": "claim_kind",
+          "broader_concept_ids": ["claim_record"],
+          "epistemic_ceiling": "hypothesized",
+          "applicable_lenses": ["communication", "behavior"],
+          "required_anchor_kinds": ["multiple_evidence_anchors", "intentional_warrant"],
+          "prohibited_inferences": ["Movement, expression or prosody alone cannot establish intention."]
+        },
+        {
+          "concept_id": "interpretive_claim",
+          "preferred_label": "Interpretive claim",
+          "definition": "A theoretically or contextually framed reading whose evidence, framework and inferential distance are explicit.",
+          "concept_kind": "claim_kind",
+          "broader_concept_ids": ["claim_record"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence", "framework"],
+          "prohibited_inferences": ["Interpretation must not be presented as direct observation."]
+        }
+      ]
+    },
+    {
+      "pack_id": "datascene.forensic.communication",
+      "version": "1.0.0",
+      "title": "Datascene Communicational Forensics Ontology",
+      "governance_status": "active",
+      "license": "CC-BY-4.0",
+      "scope_note": "Source-bound vocabulary for utterances, speech-act candidates, arguments, discourse relations, SFL annotations and narrative accounts. Expression of a proposition is kept distinct from its truth.",
+      "concepts": [
+        {
+          "concept_id": "utterance",
+          "preferred_label": "Utterance",
+          "definition": "A source-timed spoken or written communicative unit preserving its wording, speaker attribution state and source locator.",
+          "concept_kind": "represented_phenomenon",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "observed",
+          "applicable_lenses": ["communication"],
+          "required_anchor_kinds": ["source", "time_or_position"],
+          "prohibited_inferences": ["An utterance establishes that words are represented, not that their propositional content is true."]
+        },
+        {
+          "concept_id": "speech_act_candidate",
+          "preferred_label": "Speech-act candidate",
+          "definition": "A reviewable pragmatic-function classification derived from utterance form and bounded context.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication"],
+          "required_anchor_kinds": ["utterance_or_viewpoint", "inference_method"],
+          "prohibited_inferences": ["Grammatical form or lexical markers alone do not establish private speaker intention."]
+        },
+        {
+          "concept_id": "argument_unit",
+          "preferred_label": "Argument unit",
+          "definition": "A source-bound proposition assigned a reviewable argument role such as claim, premise, conclusion, warrant, backing, qualifier or rebuttal.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication"],
+          "required_anchor_kinds": ["utterance_or_viewpoint", "argument_role"],
+          "prohibited_inferences": ["Argument role does not establish truth, validity or evidential quality."]
+        },
+        {
+          "concept_id": "argument_relation",
+          "preferred_label": "Argument relation",
+          "definition": "A governed relation between argument units, including support, contradiction, qualification, rebuttal or undercutting.",
+          "concept_kind": "relation_kind",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication", "cross_lens"],
+          "required_anchor_kinds": ["multiple_evidence_anchors", "inference_method"],
+          "prohibited_inferences": ["Several relations derived from one source do not constitute independent corroboration."]
+        },
+        {
+          "concept_id": "discourse_relation",
+          "preferred_label": "Discourse relation",
+          "definition": "A source-linked relation between discourse units, such as elaboration, concession, justification, explanation or topic shift.",
+          "concept_kind": "relation_kind",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication"],
+          "required_anchor_kinds": ["multiple_evidence_anchors"],
+          "prohibited_inferences": ["Textual adjacency alone does not establish logical or causal dependence."]
+        },
+        {
+          "concept_id": "sfl_annotation",
+          "preferred_label": "SFL annotation",
+          "definition": "A source-bound systemic-functional description of transitivity, participant roles, mood, modality, theme or appraisal.",
+          "concept_kind": "epistemic_object",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "inferred",
+          "applicable_lenses": ["communication"],
+          "required_anchor_kinds": ["utterance_or_viewpoint", "measurement_procedure"],
+          "prohibited_inferences": ["An SFL annotation is an analytical description and does not independently establish social intention or truth."]
+        },
+        {
+          "concept_id": "narrative_account",
+          "preferred_label": "Narrative account",
+          "definition": "A bounded representation of actors, events, chronology, causality and viewpoint whose construction remains distinct from the events represented.",
+          "concept_kind": "information_object",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["communication", "cross_lens"],
+          "required_anchor_kinds": ["multiple_evidence_anchors", "framework"],
+          "prohibited_inferences": ["Differences between narrative accounts are not evidence that the underlying events differed."]
+        }
+      ]
+    },
+    {
+      "pack_id": "datascene.forensic.perspective",
+      "version": "1.0.0",
+      "title": "Datascene Forensic Perspective Dimensions",
+      "governance_status": "active",
+      "license": "CC-BY-4.0",
+      "scope_note": "Orthogonal perspective assignments for Evidence Table comparison. Assignments describe analytical position and never establish a natural person, intention or private mental state.",
+      "concepts": [
+        {
+          "concept_id": "person_perspective",
+          "preferred_label": "Person perspective",
+          "definition": "The enunciative position from which represented information is expressed or analytically organized.",
+          "concept_kind": "perspective_dimension",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence"],
+          "prohibited_inferences": ["Grammatical person does not by itself establish factual accuracy or resolve a natural person."]
+        },
+        {
+          "concept_id": "first_person",
+          "preferred_label": "First-person perspective",
+          "definition": "A perspective organized around a represented speaker, perceiver or participant referring to self.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["person_perspective"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["utterance_or_viewpoint"],
+          "prohibited_inferences": ["First-person expression is evidence of a claim being made, not proof that its content is true."]
+        },
+        {
+          "concept_id": "second_person",
+          "preferred_label": "Second-person perspective",
+          "definition": "A perspective organized around direct address to a represented addressee or participant.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["person_perspective"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["address_or_interaction"],
+          "prohibited_inferences": ["Second-person form does not independently resolve the addressee or relationship."]
+        },
+        {
+          "concept_id": "third_person",
+          "preferred_label": "Third-person perspective",
+          "definition": "A perspective organized around a represented entity or event described as distinct from speaker and addressee.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["person_perspective"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence"],
+          "prohibited_inferences": ["Third-person framing does not guarantee neutrality or omniscience."]
+        },
+        {
+          "concept_id": "analytical_scale",
+          "preferred_label": "Analytical scale",
+          "definition": "The bounded level of aggregation at which evidence and claims are examined.",
+          "concept_kind": "perspective_dimension",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["scope"],
+          "prohibited_inferences": ["Changing scale does not license generalization beyond the declared evidence scope."]
+        },
+        {
+          "concept_id": "micro",
+          "preferred_label": "Micro perspective",
+          "definition": "Analysis of a bounded occurrence, utterance, gesture, frame region or local interaction.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["analytical_scale"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["local_scope"],
+          "prohibited_inferences": ["A local pattern cannot be generalized to meso or macro scale without additional evidence."]
+        },
+        {
+          "concept_id": "meso",
+          "preferred_label": "Meso perspective",
+          "definition": "Analysis of sequences, scenes, groups, institutions or recurring relations across multiple bounded occurrences.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["analytical_scale"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["multiple_bounded_occurrences"],
+          "prohibited_inferences": ["Meso aggregation must preserve conflicting and missing local evidence."]
+        },
+        {
+          "concept_id": "macro",
+          "preferred_label": "Macro perspective",
+          "definition": "Analysis of corpus-level, societal, cultural, genre or system-scale patterns.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["analytical_scale"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["corpus_or_system_scope"],
+          "prohibited_inferences": ["Corpus priors and macro patterns cannot serve as instance proof."]
+        },
+        {
+          "concept_id": "relational_orientation",
+          "preferred_label": "Relational orientation",
+          "definition": "Whether analysis foregrounds properties within a bounded represented subject or relations among socially situated participants and structures.",
+          "concept_kind": "perspective_dimension",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence"],
+          "prohibited_inferences": ["Orientation does not establish private mental state or stable personal essence."]
+        },
+        {
+          "concept_id": "intrinsic",
+          "preferred_label": "Intrinsic perspective",
+          "definition": "Analysis foregrounding properties represented within the bounded subject or occurrence itself.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["relational_orientation"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["communication", "behavior"],
+          "required_anchor_kinds": ["evidence", "rationale"],
+          "prohibited_inferences": ["Intrinsic analysis must not be presented as direct access to intention, personality or mental state."]
+        },
+        {
+          "concept_id": "social",
+          "preferred_label": "Social perspective",
+          "definition": "Analysis foregrounding interaction, roles, relations, institutions or shared conventions.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["relational_orientation"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["relational_evidence"],
+          "prohibited_inferences": ["Co-presence alone does not establish a social relation or shared intention."]
+        },
+        {
+          "concept_id": "expression_status",
+          "preferred_label": "Expression status",
+          "definition": "Whether a proposition or relation is directly expressed or inferred from contextual evidence.",
+          "concept_kind": "perspective_dimension",
+          "broader_concept_ids": [],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence"],
+          "prohibited_inferences": ["Expression status must remain distinct from truth status."]
+        },
+        {
+          "concept_id": "explicit",
+          "preferred_label": "Explicit perspective",
+          "definition": "A proposition, relation or feature directly expressed in source material under a declared locator.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["expression_status"],
+          "epistemic_ceiling": "observed",
+          "applicable_lenses": ["media", "communication", "behavior"],
+          "required_anchor_kinds": ["direct_source_anchor"],
+          "prohibited_inferences": ["Explicit expression proves occurrence of expression, not truth of its content."]
+        },
+        {
+          "concept_id": "implicit",
+          "preferred_label": "Implicit perspective",
+          "definition": "A proposition, relation or feature inferred from source-linked context rather than directly expressed.",
+          "concept_kind": "perspective_value",
+          "broader_concept_ids": ["expression_status"],
+          "epistemic_ceiling": "interpreted",
+          "applicable_lenses": ["media", "communication", "behavior", "cross_lens"],
+          "required_anchor_kinds": ["evidence", "rationale"],
+          "prohibited_inferences": ["Implicit content must not be displayed as explicit source fact."]
+        }
+      ]
+    }
+  ]
+}

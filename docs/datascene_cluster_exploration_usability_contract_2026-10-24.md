@@ -46,6 +46,23 @@ domain retains its own preview, metric, quality and maturity semantics.
 
 ## Current assessment
 
+Operational correction, 23 November 2026: the existing line-up and bounded
+preview endpoint do not constitute a fully operational automatic clustering
+tool. The line-up projects detection families for review, while only selected
+families have measured embeddings and automatic grouping motors. In particular,
+the shared line-up does not yet run a constellational subclustering pass that
+discovers clusters within a broad family. UI counts, repeated labels, quality
+ranking and contact-sheet grouping are not clusters and must not be reported as
+such.
+
+The required automatic pass consumes compatible measured embeddings plus
+source-time, track, scene, co-presence, identity, movement, expression,
+dialogue/speaker, audio-event, object/interaction and mature-label evidence.
+These signals may alter candidate affinity or ranking, but their independent
+traceback, authority and uncertainty remain visible. Automatic subclusters stay
+candidate-only until governed confirmation. A missing embedding motor yields
+`unsupported`; it may not fall back to grouping by spelling or metadata label.
+
 | Analyst question | Current state | Release acceptance |
 | --- | --- | --- |
 | Does the view immediately communicate cluster purity? | Partial. Acoustic clustering records confidence and silhouette, but there is no shared, prominent purity account across cluster types. | Show cohesion, separation, conflicting labels, quality distribution and a plain-language reliability state at the cluster header. |

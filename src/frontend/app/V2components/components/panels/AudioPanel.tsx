@@ -803,6 +803,10 @@ const FOLEY_PATTERNS: Array<{ label: string; pattern: RegExp; target: string }> 
   { label: "roar", pattern: /roar|growl|scream|shout|yell/i, target: "Audio sample cloud -> high-energy vocal or environmental sound candidates" },
   { label: "applause / applauds", pattern: /applause|applaud|clap|cheer/i, target: "Audio sample cloud -> audience reaction candidates" },
 ];
+const FOLEY_MIN_SAMPLE_SECONDS = 0.08;
+const FOLEY_MAX_SAMPLE_SECONDS = 1.5;
+const SPEECH_SAMPLE_PATTERN = /speaker|speech|voice|diariz|narrative[ _-]?agent|transcript/i;
+const EXPLICIT_FOLEY_SAMPLE_PATTERN = /foley|sound[ _-]?event|point[ _-]?sound|acoustic[ _-]?event/i;
 
 function statusAudioAnalysis(status: any): Record<string, any> {
   return asObject(status?.results?.audio_analysis);
@@ -1394,6 +1398,12 @@ function lyricRowsFromStatus(status: any, transcriptRows: TranscriptAudioRow[]) 
 
 function foleyRowsFromAudio(status: any, audioEvents: AudioEvent[], prosodyCues: ProsodyCue[]): FoleyCandidateRow[] {
   const sampleRows = sampleCloudRowsFromStatus(status);
+  // Sample clouds are primarily speaker/voice evidence. Admit a cloud row only
+  // when its own provenance explicitly declares a non-speech Foley event.
+  const explicitFoleySampleRows = sampleRows.filter((sample) => {
+    const identity = [sample.entityType, sample.cloudLabel, sample.label, sample.source].filter(Boolean).join(" ");
+    return EXPLICIT_FOLEY_SAMPLE_PATTERN.test(identity) && !SPEECH_SAMPLE_PATTERN.test(identity);
+  });
   const speechTurns = asArray<any>(diarizationFromStatus(status).speaker_turns);
   const candidates: FoleyCandidateRow[] = [];
 
@@ -1412,13 +1422,13 @@ function foleyRowsFromAudio(status: any, audioEvents: AudioEvent[], prosodyCues:
     const overlapsSpeech = boundedStart !== undefined && boundedEnd !== undefined && speechTurns.some((turn) => (
       overlapSeconds(boundedStart, boundedEnd, Number(turn.start || 0), Number(turn.end ?? turn.start ?? 0)) > 0.12
     ));
-    const boundarySafe = duration >= 0.08 && duration <= 3 && !overlapsSpeech;
+    const boundarySafe = duration >= FOLEY_MIN_SAMPLE_SECONDS && duration <= FOLEY_MAX_SAMPLE_SECONDS && !overlapsSpeech;
     const boundaryReason = duration <= 0
       ? "Foley sample has no valid source interval"
-      : duration < 0.08
+      : duration < FOLEY_MIN_SAMPLE_SECONDS
         ? "Foley sample is shorter than 80 ms"
-        : duration > 3
-          ? "Foley sample exceeds one isolated sound-bite window (3 s)"
+        : duration > FOLEY_MAX_SAMPLE_SECONDS
+          ? "Foley seed exceeds the concise isolated sound window (1.5 s)"
           : overlapsSpeech
             ? "Speech overlaps this Foley interval"
             : undefined;
@@ -1430,7 +1440,7 @@ function foleyRowsFromAudio(status: any, audioEvents: AudioEvent[], prosodyCues:
       confidence: typeof confidence === "number" ? confidence : undefined,
       reviewState: "candidate_review_required",
       proliferationTarget: match.target,
-      nextAction: "Audition sample, confirm label, then proliferate only as reviewed local evidence.",
+      nextAction: "Audition the concise seed, confirm its label, then proliferate only measured acoustic matches.",
       boundarySafe,
       boundaryReason,
     });
@@ -1459,7 +1469,7 @@ function foleyRowsFromAudio(status: any, audioEvents: AudioEvent[], prosodyCues:
       cue.emphasis?.score,
     );
   });
-  sampleRows.forEach((sample) => {
+  explicitFoleySampleRows.forEach((sample) => {
     inspect(
       [sample.label, sample.cloudLabel, sample.text].filter(Boolean).join(" "),
       sample.start,
@@ -1469,19 +1479,40 @@ function foleyRowsFromAudio(status: any, audioEvents: AudioEvent[], prosodyCues:
     );
   });
 
-  if (candidates.length) return candidates.slice(0, 200);
-  return sampleRows.slice(0, 200).map((sample) => ({
-    label: sample.label || sample.cloudLabel || "reviewable audio sample",
-    start: sample.start,
-    end: sample.end,
-    source: `${sample.source} -> ${sample.sampleId}`,
-    confidence: sample.confidence,
-    reviewState: sample.reviewState || "candidate_review_required",
-    proliferationTarget: "Audio sample cloud -> reviewed foley/sound candidate if analyst confirms a repeatable point sound",
-    nextAction: "Audition sample at source time; only promote as gun shot, laughter, roar, applause, or other foley after review.",
-    boundarySafe: false,
-    boundaryReason: "Generic sample-cloud windows require an isolated Foley boundary before confirmation",
-  }));
+  return candidates.slice(0, 200);
+}
+
+function foleyRowsFromMeasurement(measurement: any): FoleyCandidateRow[] {
+  return asArray<any>(measurement?.families).flatMap((family) => {
+    const proliferationByEvent = new Map(
+      asArray<any>(family?.proliferation_candidates).map((row) => [String(row.event_id || ""), row]),
+    );
+    return asArray<any>(family?.members).map((member) => {
+      const start = typeof member.start === "number" ? member.start : undefined;
+      const end = typeof member.end === "number" ? member.end : undefined;
+      const prediction = asArray<any>(member.semantic_predictions)[0];
+      const match = proliferationByEvent.get(String(member.event_id || ""));
+      const duration = start !== undefined && end !== undefined ? end - start : 0;
+      return {
+        label: String(member.category?.label || member.label || family.label || "Foley candidate"),
+        start,
+        end,
+        source: String(member.source_ref || `foley_acoustic_measurement -> ${member.event_id || "candidate"}`),
+        confidence: typeof prediction?.score === "number"
+          ? prediction.score
+          : typeof member.centroid_similarity === "number" ? member.centroid_similarity : undefined,
+        reviewState: String(match?.status || member.category?.status || family.status || "review_candidate"),
+        proliferationTarget: match
+          ? `${family.label || family.family_id} · measured match ${Number(match.similarity || 0).toFixed(3)}`
+          : `${family.label || family.family_id} · representative seed`,
+        nextAction: "Verify this concise source interval; analyst confirmation governs any semantic label and proliferation.",
+        boundarySafe: duration >= FOLEY_MIN_SAMPLE_SECONDS && duration <= FOLEY_MAX_SAMPLE_SECONDS,
+        boundaryReason: duration > FOLEY_MAX_SAMPLE_SECONDS
+          ? "Foley seed exceeds the concise isolated sound window (1.5 s)"
+          : duration < FOLEY_MIN_SAMPLE_SECONDS ? "Foley sample is shorter than 80 ms" : undefined,
+      } satisfies FoleyCandidateRow;
+    });
+  });
 }
 
 function recognitionRows(status: any, audioEvents: AudioEvent[], prosodyCues: ProsodyCue[], transcriptRows: TranscriptAudioRow[]): RecognitionRow[] {
@@ -1799,6 +1830,8 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
   const [selectedAudioFamilyId, setSelectedAudioFamilyId] = useState("");
   const [selectedAudioEvidence, setSelectedAudioEvidence] = useState<FocusedAudioEvidence | null>(null);
   const [sourceClockTime, setSourceClockTime] = useState(0);
+  const [foleyMeasurement, setFoleyMeasurement] = useState<any>(null);
+  const [foleyRecognitionBusy, setFoleyRecognitionBusy] = useState(false);
   const audioDecisionQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
@@ -1814,6 +1847,18 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
   useEffect(() => {
     if (!analysisId) return;
     return subscribeSourceTime(analysisId, (time) => setSourceClockTime(time));
+  }, [analysisId]);
+
+  useEffect(() => {
+    const handler = (payload?: { analysisId?: string; measurement?: any }) => {
+      if (!payload?.measurement || payload.analysisId !== analysisId) return;
+      setFoleyMeasurement(payload.measurement);
+      setStatus((current: any) => ({ ...(current || {}), foley_acoustic_measurement: payload.measurement }));
+    };
+    eventBus.on("foleyAcousticMeasurementChanged", handler);
+    const retained = eventBus.getLast<{ analysisId?: string; measurement?: any }>("foleyAcousticMeasurementChanged");
+    if (retained?.analysisId === analysisId) handler(retained);
+    return () => eventBus.off("foleyAcousticMeasurementChanged", handler);
   }, [analysisId]);
 
   useEffect(() => {
@@ -1851,6 +1896,7 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
         if (!cancelled) {
           setStatus(nextStatus);
           setAnalysisData(nextAnalysisData);
+          setFoleyMeasurement(nextStatus?.foley_acoustic_measurement || null);
         }
       } catch (fetchError) {
         if (!cancelled) {
@@ -1894,7 +1940,11 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
   );
   const musicRows = useMemo(() => musicRowsFromStatus(status, audioEvents, prosodyCues, sampleRows), [status, audioEvents, prosodyCues, sampleRows]);
   const lyricRows = useMemo(() => lyricRowsFromStatus(status, transcriptRows), [status, transcriptRows]);
-  const foleyRows = useMemo(() => foleyRowsFromAudio(status, audioEvents, prosodyCues), [status, audioEvents, prosodyCues]);
+  const foleyRows = useMemo(() => {
+    const measured = foleyRowsFromMeasurement(foleyMeasurement || status?.foley_acoustic_measurement);
+    if (measured.length) return measured;
+    return foleyRowsFromAudio(status, audioEvents, prosodyCues);
+  }, [foleyMeasurement, status, audioEvents, prosodyCues]);
   const governanceRows = useMemo(() => recognitionRows(status, audioEvents, prosodyCues, transcriptRows), [status, audioEvents, prosodyCues, transcriptRows]);
   const narrativeAgentOptions = useMemo(() => knownNarrativeAgentOptions(analysisData), [analysisData]);
   const sourceMediaPath = sourceMediaPathFromStatus(status);
@@ -1920,6 +1970,30 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
       ].sort((left, right) => Number(left.start || 0) - Number(right.start || 0)),
     [categorizedEvents],
   );
+
+  const runFoleyRecognition = async () => {
+    if (!analysisId || foleyRecognitionBusy) return;
+    setFoleyRecognitionBusy(true);
+    setSaveMessage("Recognizing concise non-speech Foley candidates from source audio…");
+    try {
+      const result = await apiService.measureFoleyAcoustics(analysisId, {
+        semantic_recognition: true,
+        scan_source: true,
+        allow_model_download: false,
+        scan_window_seconds: 1.0,
+        scan_hop_seconds: 0.5,
+      });
+      setFoleyMeasurement(result);
+      setStatus((current: any) => ({ ...(current || {}), foley_acoustic_measurement: result }));
+      eventBus.emit("foleyAcousticMeasurementChanged", { analysisId, measurement: result });
+      const count = Number(result?.counts?.measured || 0);
+      setSaveMessage(`Foley recognition hydrated ${count} concise review candidate${count === 1 ? "" : "s"}.`);
+    } catch (recognitionError) {
+      setSaveMessage(`Foley recognition failed: ${recognitionError instanceof Error ? recognitionError.message : "unknown error"}`);
+    } finally {
+      setFoleyRecognitionBusy(false);
+    }
+  };
   const diarization = useMemo(() => diarizationFromStatus(status), [status]);
   // Diarization labels are an internal segmentation input. They are deliberately
   // not exposed as analyst-facing categories or confirmation targets.
@@ -3043,6 +3117,18 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
         <DynamicPanelSection sectionId="foley-sampling" title="Foley sampling and proliferation candidates" summary={`${foleyRows.length} review candidates`}>
         <details open className="mb-3 border border-slate-800" data-vaa1-audio-section="foley-sampling" data-vaa1-audio-foley-sampling="true">
           <summary className="cursor-pointer border-b border-slate-800 px-3 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-cyan-200">Foley sampling and proliferation candidates</summary>
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2 text-[10px] text-slate-400">
+            <button
+              type="button"
+              onClick={() => void runFoleyRecognition()}
+              disabled={foleyRecognitionBusy || !analysisId}
+              className="rounded border border-cyan-700 px-2 py-1 text-cyan-100 disabled:opacity-40"
+              data-vaa1-run-foley-recognition="true"
+            >
+              {foleyRecognitionBusy ? "Recognizing Foley…" : "Recognize + hydrate Foley"}
+            </button>
+            <span>Runs local recognition on concise non-speech windows and persists source-timed review candidates for reopening.</span>
+          </div>
           <div className="max-h-[38vh] overflow-auto">
             <table className="w-full text-left text-xs text-slate-400">
               <thead className="sticky top-0 bg-slate-950 uppercase tracking-[0.12em] text-slate-500">
@@ -3086,7 +3172,7 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
                 }) : (
                   <tr>
                     <td className="px-3 py-3 text-slate-500" colSpan={9}>
-                      No gun shot, laughter, roar, or applause/applauds foley candidates are surfaced yet. Use local sample clouds or reviewed audio intervals before proliferating labels across the data array.
+                      No concise non-speech Foley candidates are surfaced yet. Speaker, speech, diarization and Narrative Agent sample clouds are excluded. Confirm an isolated acoustic event first; only measured matches may then proliferate it.
                     </td>
                   </tr>
                 )}

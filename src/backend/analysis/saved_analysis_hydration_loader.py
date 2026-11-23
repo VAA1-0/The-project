@@ -55,6 +55,10 @@ CANONICAL_ARTIFACTS = {
         "identity_triangulation",
     ),
     "source_media_metadata_json": ("source_media_metadata.json", "source_media_metadata"),
+    "source_media_web_metadata_sources": (
+        "source_media_web_metadata_sources.json",
+        "source_media_web_metadata_sources_artifact",
+    ),
     "pos_matrix": ("pos_matrix.json", "pos_matrix"),
     "quant_matrix": ("quant_matrix.json", "quant_matrix"),
     "tracked_objects_json": ("tracked_objects.json", "tracked_objects"),
@@ -363,6 +367,33 @@ def hydrate_saved_analysis_status(
             status_key=status_key,
             audit=audit,
         )
+
+    # Reconcile web evidence after canonical metadata surfaces are loaded.
+    # Any non-empty surviving surface wins over an empty panel/status value.
+    candidates: list[list[dict[str, Any]]] = []
+    direct = status.get("source_media_web_metadata_sources")
+    if isinstance(direct, list) and direct:
+        candidates.append(direct)
+    metadata = status.get("source_media_metadata")
+    annotations = metadata.get("user_annotations", {}) if isinstance(metadata, dict) else {}
+    nested = annotations.get("web_metadata_sources")
+    if isinstance(nested, list) and nested:
+        candidates.append(nested)
+    artifact = status.get("source_media_web_metadata_sources_artifact")
+    artifact_sources = artifact.get("sources") if isinstance(artifact, dict) else None
+    if isinstance(artifact_sources, list) and artifact_sources:
+        candidates.append(artifact_sources)
+    if candidates:
+        merged: dict[str, dict[str, Any]] = {}
+        for collection in candidates:
+            for source in collection:
+                if not isinstance(source, dict):
+                    continue
+                key = str(source.get("url") or source.get("id") or "").strip()
+                if key:
+                    merged[key] = source
+        status["source_media_web_metadata_sources"] = list(merged.values())
+        audit["hydrated"].append("source_media_web_metadata_sources")
 
     hydrate_narrative_agent_continuity(
         status, analysis_dir=analysis_dir, audit=audit

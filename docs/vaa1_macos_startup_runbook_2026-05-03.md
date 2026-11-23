@@ -35,10 +35,12 @@ Use this when a Mac environment is missing packages or after environment files c
 bash scripts/start_vaa1_macos.sh --setup-envs --replace
 ```
 
-This updates both Mac Conda environments:
+This updates the three Mac Conda environments:
 
 - `environment-MacOS-core.yml` -> `vaa1_core`
 - `environment-MacOS-face.yml` -> `vaa1_face`
+- `environment-MacOS-whisperx.yml` -> `vaa1_whisperx`
+- Intel Macs select `environment-MacOS-whisperx-intel.yml` instead; the launcher chooses by `uname -m`.
 
 It also verifies important imports in both environments before startup.
 
@@ -46,6 +48,7 @@ The environment split is intentional:
 
 - `vaa1_core` runs the backend API and core multimodal analysis.
 - `vaa1_face` provides the separate face/DeepFace capability.
+- `vaa1_whisperx` provides the isolated WhisperX/faster-whisper transcription candidate capability. Isolation prevents its PyTorch and NumPy requirements from replacing the established core visual stack.
 - Full Datascene/VAA1 readiness requires both environments to exist and pass verification.
 - The frontend remains the Node/Next workspace under `src/frontend`.
 
@@ -91,6 +94,9 @@ NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
 - Use the Conda environments as the source of truth; do not start the backend from `.venv`.
 - Keep runtime caches inside `.cache/vaa1-runtime` so Matplotlib, Ultralytics, and XDG cache
   writes do not scatter across the user home directory.
+- Keep Hugging Face model weights in `.cache/vaa1-runtime/huggingface` through the launcher's
+  `HF_HOME` binding. Installing a model only in the default home cache does not make it visible
+  to the canonical Datascene runtime.
 - Do not update Conda environments during every startup; use `--setup-envs` only when needed.
 - Do not kill occupied ports automatically; use `--replace` when old VAA1 processes should be
   replaced.
@@ -177,6 +183,7 @@ mkdir -p .cache/vaa1-runtime/matplotlib .cache/vaa1-runtime/ultralytics .cache/v
 MPLCONFIGDIR="$PWD/.cache/vaa1-runtime/matplotlib" \
 YOLO_CONFIG_DIR="$PWD/.cache/vaa1-runtime/ultralytics" \
 XDG_CACHE_HOME="$PWD/.cache/vaa1-runtime/xdg" \
+HF_HOME="$PWD/.cache/vaa1-runtime/huggingface" \
 conda run -n vaa1_core python -m uvicorn api_server:app --host 127.0.0.1 --port 8000
 ```
 

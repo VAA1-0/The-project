@@ -8,7 +8,9 @@ FRONTEND_HOST="${VAA1_FRONTEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${VAA1_FRONTEND_PORT:-3001}"
 CORE_ENV="${VAA1_CORE_ENV:-vaa1_core}"
 FACE_ENV="${VAA1_FACE_ENV:-vaa1_face}"
+WHISPERX_ENV="${VAA1_WHISPERX_ENV:-vaa1_whisperx}"
 CACHE_ROOT="${VAA1_CACHE_ROOT:-$ROOT_DIR/.cache/vaa1-runtime}"
+HF_HOME_DIR="${VAA1_HF_HOME:-$CACHE_ROOT/huggingface}"
 
 SETUP_ENVS=0
 VERIFY_ENVS=0
@@ -31,7 +33,7 @@ Options:
   --help           Show this help.
 
 Environment overrides:
-  VAA1_BACKEND_PORT, VAA1_FRONTEND_PORT, VAA1_CORE_ENV, VAA1_FACE_ENV, VAA1_CACHE_ROOT
+  VAA1_BACKEND_PORT, VAA1_FRONTEND_PORT, VAA1_CORE_ENV, VAA1_FACE_ENV, VAA1_WHISPERX_ENV, VAA1_CACHE_ROOT
 USAGE
 }
 
@@ -142,12 +144,19 @@ if [[ -n "${VIRTUAL_ENV:-}" ]]; then
   echo "Read docs/vaa1_macos_startup_runbook_2026-05-03.md for the supported startup path."
 fi
 
-mkdir -p "$CACHE_ROOT/matplotlib" "$CACHE_ROOT/ultralytics" "$CACHE_ROOT/xdg"
+mkdir -p "$CACHE_ROOT/matplotlib" "$CACHE_ROOT/ultralytics" "$CACHE_ROOT/xdg" "$HF_HOME_DIR"
 
 if [[ "$SETUP_ENVS" -eq 1 ]]; then
   echo "Updating Mac Conda environments from repository YAML files."
   conda env update -f "$ROOT_DIR/environment-MacOS-core.yml" --prune
   conda env update -f "$ROOT_DIR/environment-MacOS-face.yml" --prune
+  if [[ "$(uname -m)" == "x86_64" ]]; then
+    echo "Selecting the qualified Intel macOS WhisperX compatibility profile."
+    conda env update -f "$ROOT_DIR/environment-MacOS-whisperx-intel.yml" --prune
+  else
+    echo "Selecting the current Apple Silicon WhisperX profile."
+    conda env update -f "$ROOT_DIR/environment-MacOS-whisperx.yml" --prune
+  fi
   VERIFY_ENVS=1
 fi
 
@@ -156,7 +165,12 @@ if [[ "$VERIFY_ENVS" -eq 1 ]]; then
   conda run -n "$CORE_ENV" python -c "import whisper, pandas, cv2, fastapi, uvicorn; print('vaa1_core imports ok')"
   echo "Verifying $FACE_ENV imports."
   conda run -n "$FACE_ENV" python -c "import deepface, cv2, pandas, pydantic; print('vaa1_face imports ok')"
+  echo "Verifying $WHISPERX_ENV imports."
+  USE_TF=0 conda run -n "$WHISPERX_ENV" python -c "import whisperx, faster_whisper, torch; print('vaa1_whisperx imports ok', torch.__version__)"
 fi
+
+CONDA_BASE="$(conda info --base)"
+WHISPERX_PYTHON="$CONDA_BASE/envs/$WHISPERX_ENV/bin/python"
 
 if [[ "$FRONTEND_ONLY" -ne 1 ]]; then
   if [[ "$REPLACE_PORTS" -eq 1 ]]; then
@@ -174,6 +188,9 @@ if [[ "$FRONTEND_ONLY" -ne 1 ]]; then
       MPLCONFIGDIR="$CACHE_ROOT/matplotlib" \
       YOLO_CONFIG_DIR="$CACHE_ROOT/ultralytics" \
       XDG_CACHE_HOME="$CACHE_ROOT/xdg" \
+      HF_HOME="$HF_HOME_DIR" \
+      USE_TF=0 \
+      VAA1_WHISPERX_PYTHON="$WHISPERX_PYTHON" \
       conda run -n "$CORE_ENV" python -m uvicorn api_server:app --host "$BACKEND_HOST" --port "$BACKEND_PORT"
     ) &
     BACKEND_PID="$!"

@@ -672,7 +672,12 @@ function empiricalClusterFamilies(analysisData: AnalysisData | null): EmpiricalC
   const speakerTurnRecords = asArray(diarization.speaker_turns);
   const voiceProfileRecords = asArray(asRecord(diarization.embedding_index).items);
   const prosodyRecords = asArray(source.audioProsody);
-  const foleyRecords = audioEvents.filter((item) => /foley|impact|shot|laugh|applause|roar|engine|door|footstep/i.test(JSON.stringify(item)));
+  const foleyRecords = audioEvents.filter((item) => {
+    const record = asRecord(item);
+    const primaryKind = firstText(record.event_type, record.type, record.category, record.classification, record.label);
+    if (/speech|speaker|voice|prosody|music|silence/i.test(primaryKind)) return false;
+    return /foley|impact|shot|gunshot|laugh|applause|roar|engine|door|footstep/i.test(JSON.stringify(item));
+  });
   const acousticEnvironmentRecords = prosodyRecords.filter((item) => Boolean(asRecord(item).sound_environment));
   const audioSampleRecords = asArray(sampleClouds.samples).length ? asArray(sampleClouds.samples) : asArray(sampleClouds.clouds);
   const transcriptRecords = asArray(source.transcriptTimeline).length ? asArray(source.transcriptTimeline) : asArray(source.transcript);
@@ -1414,6 +1419,8 @@ export default function DataMaturationPanel({ videoId: initialVideoId }: DataMat
   const [clusterThresholdPreview, setClusterThresholdPreview] = useState(65);
   const [selectedClusterSamples, setSelectedClusterSamples] = useState<string[]>([]);
   const [clusterReassignment, setClusterReassignment] = useState("");
+  const [foleyMeasurement, setFoleyMeasurement] = useState<Record<string, any> | null>(null);
+  const [foleyMeasurementBusy, setFoleyMeasurementBusy] = useState(false);
   const [activeQueue, setActiveQueue] = useState<MaturationQueue>("confirmations");
   const [saveMessage, setSaveMessage] = useState("");
   const [contextMenu, setContextMenu] = useState<MaturationContextMenu | null>(null);
@@ -1455,6 +1462,7 @@ export default function DataMaturationPanel({ videoId: initialVideoId }: DataMat
   const activeClusterTemporalCoverage = activeClusterFamily?.samples.filter((sample) => sample.start !== null).length || 0;
   const activeClusterAutomaticMaturity = activeClusterFamily?.id === "speech_activity_and_vad_interval";
   const activeClusterMixedMaturity = activeClusterFamily?.id === "music_noise_silence_and_sound_event";
+  const activeClusterIsFoley = activeClusterFamily?.id === "foley_and_recurring_acoustic_event";
 
   useEffect(() => {
     eventBus.emit("maturationWorkbenchActive", true);
@@ -2192,7 +2200,9 @@ export default function DataMaturationPanel({ videoId: initialVideoId }: DataMat
         : ["Transcript"];
     const semanticTargets = /person_face|voice_and_speaker|speaker_label/.test(family.id)
       ? ["NarrativeAgent", "MeaningNetwork"]
-      : [];
+      : family.id === "foley_and_recurring_acoustic_event"
+        ? ["MeaningNetwork"]
+        : [];
     const projectionTargets = [...new Set([...baseTargets, ...modalityTargets, ...semanticTargets])];
     const existing = analysisData?.annotationCorrections || {};
     const now = new Date().toISOString();
@@ -2262,6 +2272,117 @@ export default function DataMaturationPanel({ videoId: initialVideoId }: DataMat
       setSaveMessage(`${selected.length} governed decision${selected.length === 1 ? "" : "s"} recorded. Associated consumers will hydrate from the canonical correction record.`);
     } catch (error) {
       setSaveMessage(`Cluster decision failed: ${error instanceof Error ? error.message : "unknown persistence error"}`);
+    }
+  };
+
+  const persistFoleyStructureDecision = async (operation: "merge" | "split") => {
+    if (!videoId || !activeClusterFamily || activeClusterFamily.id !== "foley_and_recurring_acoustic_event") return;
+    const selected = activeClusterFamily.samples.filter((sample) => selectedClusterSamples.includes(sample.id));
+    const targetLabel = clusterReassignment.trim();
+    if (!targetLabel) {
+      setSaveMessage(`${operation === "merge" ? "Merge" : "Split"} blocked: name the target Foley family first.`);
+      return;
+    }
+    if ((operation === "merge" && selected.length < 2) || (operation === "split" && selected.length < 1)) {
+      setSaveMessage(operation === "merge" ? "Merge blocked: select at least two source-timed Foley members." : "Split blocked: select the Foley members that form the new family.");
+      return;
+    }
+    if (selected.some((sample) => sample.start === null)) {
+      setSaveMessage(`${operation === "merge" ? "Merge" : "Split"} blocked: every Foley member must retain exact source time.`);
+      return;
+    }
+    const existing = analysisData?.annotationCorrections || {};
+    const now = new Date().toISOString();
+    const memberIds = selected.map((sample) => sample.id).sort();
+    const lineageKey = `${operation}:${targetLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}:${memberIds.join("|")}`;
+    const affectedFamilies = [...new Set([...selected.map((sample) => sample.label), targetLabel])];
+    const projectionTargets = ["MasterSchema", "Audio", "DataMaturation", "MeaningNetwork", "Search", "StatsKit", "TracebackDrawer", "DataBook", "ScientificReport", "Export"];
+    const decision: ProliferationDecision = {
+      decision_id: `${operation}:foley-family:${lineageKey}:${now}`,
+      candidate_id: `foley-family:${targetLabel}`,
+      decision_scope: "cluster",
+      cluster_key: `empirical:foley_and_recurring_acoustic_event:${targetLabel}`,
+      decision: "confirmed",
+      authority_level: "explicit_user_confirmation",
+      candidate_label: affectedFamilies.join(" + "),
+      applied_label: targetLabel,
+      source_panel: "DataMaturation",
+      source_verification_status: "source_time_resolved",
+      source_range_source: "evidence_ref",
+      source_anchors: selected.map((sample) => ({ source_ref: sample.sourceRef, source_time: { start: sample.start, end: sample.end ?? sample.start }, source_panel: "Audio" })),
+      evidence_refs: selected.map((sample) => ({ id: sample.id, family: "foley_and_recurring_acoustic_event", prior_label: sample.label, preview: sample.preview })),
+      source_traceback_refs: selected.map((sample) => sample.sourceRef),
+      projection_targets: projectionTargets,
+      proliferates_to: projectionTargets.map((target) => target.toLowerCase()),
+      governance_status: {
+        schema: "datascene.governed_foley_family_structure.v1",
+        empirical_cluster_family: "foley_and_recurring_acoustic_event",
+        family_operation: operation,
+        source_family_labels: selected.map((sample) => sample.label),
+        target_family_label: targetLabel,
+        member_evidence_ids: memberIds,
+        lineage_parent_refs: selected.map((sample) => `foley-member:${sample.id}`),
+        lineage_receipt: `foley-lineage:${lineageKey}`,
+        rollback_operation: operation === "merge" ? "restore_source_families" : "merge_child_into_source_family",
+        targeted_recomputation: {
+          status: "requested",
+          affected_families: affectedFamilies,
+          unaffected_families_preserved: true,
+          consumers: projectionTargets,
+        },
+        speech_music_silence_excluded_from_foley_family: true,
+        maturity: "mature",
+        confirmation_is_absolute_user_authority: true,
+      },
+      proliferation_allowed: true,
+      decision_reason: `Analyst confirmed a governed Foley family ${operation}; source members, prior labels, inverse operation and affected-family recomputation scope are preserved.`,
+      created_at: now,
+      created_by: "analyst",
+    };
+    const nextCorrections: AnnotationCorrections = {
+      ...existing,
+      version: 1,
+      updated_at: now,
+      updated_by: "analyst",
+      text_substitutions: [...(existing.text_substitutions || [])],
+      label_overrides: [...(existing.label_overrides || [])],
+      manual_transcript_entries: [...(existing.manual_transcript_entries || [])],
+      manual_visual_annotations: [...(existing.manual_visual_annotations || [])],
+      proliferation_decisions: [...(existing.proliferation_decisions || []), decision],
+    };
+    setSaveMessage(`Saving governed Foley family ${operation}...`);
+    try {
+      const saved = await VideoService.saveAnnotationCorrections(videoId, nextCorrections);
+      setAnalysisData((current) => current ? { ...current, annotationCorrections: saved } : current);
+      eventBus.emit("analysisCorrectionsChanged", videoId);
+      setSelectedClusterSamples([]);
+      setClusterReassignment("");
+      setSaveMessage(`Foley family ${operation} saved with lineage, rollback and targeted recomputation receipt.`);
+    } catch (error) {
+      setSaveMessage(`Foley family ${operation} failed: ${error instanceof Error ? error.message : "unknown persistence error"}`);
+    }
+  };
+
+  const runFoleyAcousticMotor = async () => {
+    if (!videoId || !activeClusterIsFoley) return;
+    setFoleyMeasurementBusy(true);
+    setSaveMessage("Measuring Foley acoustics and checking the local AST recognition provider...");
+    try {
+      const result = await apiService.measureFoleyAcoustics(videoId, {
+        semantic_recognition: true,
+        scan_source: true,
+        allow_model_download: false,
+        scan_window_seconds: 1.0,
+        scan_hop_seconds: 0.5,
+      });
+      setFoleyMeasurement(result);
+      eventBus.emit("foleyAcousticMeasurementChanged", { analysisId: videoId, measurement: result });
+      const recognition = asRecord(result.semantic_recognition);
+      setSaveMessage(`Foley motor completed: ${numberFrom(asRecord(result.counts).measured)} measured event(s); semantic recognition ${textFrom(recognition.status, "unavailable")}.`);
+    } catch (error) {
+      setSaveMessage(`Foley motor failed: ${error instanceof Error ? error.message : "unknown measurement error"}`);
+    } finally {
+      setFoleyMeasurementBusy(false);
     }
   };
 
@@ -2450,19 +2571,20 @@ export default function DataMaturationPanel({ videoId: initialVideoId }: DataMat
               <div className="mt-3 rounded border border-white/8 bg-black/15 p-2" data-vaa1-cluster-adjustment-bench="true">
                 {activeClusterAutomaticMaturity ? <div className="mb-2 text-[10px] text-cyan-200">Valid source-linked speech activity matures as measured evidence automatically; no analyst confirmation tax is imposed.</div> : null}
                 {activeClusterMixedMaturity ? <div className="mb-2 text-[10px] text-cyan-200">Music and silence mature automatically when validity gates pass. Semantic noise and sound-event groupings remain reviewable here.</div> : null}
+                {activeClusterIsFoley ? <div className="mb-2 rounded border border-cyan-900/60 bg-cyan-950/10 p-2 text-[10px] text-cyan-100" data-vaa1-foley-family-boundary="true"><div>Foley families contain discrete, reviewable acoustic events only. Speech, speaker identity, prosody, music and silence remain governed in their own evidence families.</div><div className="mt-2 flex flex-wrap items-center gap-2"><button type="button" onClick={() => void runFoleyAcousticMotor()} disabled={foleyMeasurementBusy} className="rounded border border-cyan-700 px-2 py-1 text-cyan-100 disabled:opacity-40" data-vaa1-run-foley-acoustic-motor="true">{foleyMeasurementBusy ? "Measuring Foley…" : "Measure + recognize Foley"}</button><span className="text-[9px] text-slate-400">Native acoustic measurements run offline. Automatic AST/AudioSet labels run only from locally installed weights and remain review candidates.</span></div>{foleyMeasurement ? <div className="mt-2 grid gap-2 rounded border border-slate-800 bg-black/20 p-2 text-[9px] sm:grid-cols-4" data-vaa1-foley-measurement-result="true"><div>Measured<br/><span className="text-slate-200">{numberFrom(asRecord(foleyMeasurement.counts).measured)}</span></div><div>Families<br/><span className="text-slate-200">{numberFrom(asRecord(foleyMeasurement.counts).families)}</span></div><div>Recognition<br/><span className="text-slate-200">{textFrom(asRecord(foleyMeasurement.semantic_recognition).status, "not requested")}</span></div><div>Authority<br/><span className="text-amber-200">candidate · analyst confirms</span></div></div> : null}</div> : null}
                 <div className="grid gap-2 md:grid-cols-[minmax(180px,1fr)_auto]">
-                  <input value={clusterReassignment} onChange={(event) => setClusterReassignment(event.target.value)} placeholder="Optional semantic family reassignment" className="rounded border border-white/10 bg-[#171717] px-2 py-1.5 text-[10px] text-slate-200" />
+                  <input value={clusterReassignment} onChange={(event) => setClusterReassignment(event.target.value)} placeholder={activeClusterIsFoley ? "Target Foley family, e.g. gunshots or doors" : "Optional semantic family reassignment"} className="rounded border border-white/10 bg-[#171717] px-2 py-1.5 text-[10px] text-slate-200" />
                   <div className="flex flex-wrap gap-1">
                     <button type="button" className="rounded border border-white/10 px-2 py-1 text-[10px] text-slate-300" onClick={() => setSelectedClusterSamples(activeClusterIncluded.map((sample) => sample.id))}>Select included</button>
                     <button type="button" className="rounded border border-emerald-900/70 bg-emerald-950/20 px-2 py-1 text-[10px] text-emerald-200 disabled:opacity-40" disabled={!selectedClusterSamples.length || activeClusterAutomaticMaturity} onClick={() => void persistEmpiricalClusterBatch(activeClusterFamily, "confirmed")}>{activeClusterAutomaticMaturity ? "No confirmation required" : "Confirm selected"}</button>
                     <button type="button" className="rounded border border-amber-900/70 px-2 py-1 text-[10px] text-amber-200 disabled:opacity-40" disabled={!selectedClusterSamples.length} onClick={() => void persistEmpiricalClusterBatch(activeClusterFamily, "deferred")}>Defer selected</button>
                     <button type="button" className="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-300 disabled:opacity-40" disabled={!selectedClusterSamples.length} onClick={() => void persistEmpiricalClusterBatch(activeClusterFamily, "canceled")}>Exclude selected</button>
-                    <button type="button" className="rounded border border-white/8 px-2 py-1 text-[10px] text-slate-600" disabled title="Requires preserved family lineage and rollback receipt">Merge</button>
-                    <button type="button" className="rounded border border-white/8 px-2 py-1 text-[10px] text-slate-600" disabled title="Requires preserved family lineage and rollback receipt">Split</button>
+                    <button type="button" className="rounded border border-violet-900/70 px-2 py-1 text-[10px] text-violet-200 disabled:border-white/8 disabled:text-slate-600" disabled={!activeClusterIsFoley || selectedClusterSamples.length < 2 || !clusterReassignment.trim()} title={activeClusterIsFoley ? "Merge selected Foley members into the named semantic family" : "Foley merge is the currently governed structural slice"} onClick={() => void persistFoleyStructureDecision("merge")} data-vaa1-foley-family-merge="true">Merge</button>
+                    <button type="button" className="rounded border border-violet-900/70 px-2 py-1 text-[10px] text-violet-200 disabled:border-white/8 disabled:text-slate-600" disabled={!activeClusterIsFoley || !selectedClusterSamples.length || !clusterReassignment.trim()} title={activeClusterIsFoley ? "Split selected Foley members into the named semantic family" : "Foley split is the currently governed structural slice"} onClick={() => void persistFoleyStructureDecision("split")} data-vaa1-foley-family-split="true">Split</button>
                     <button type="button" className="rounded border border-white/8 px-2 py-1 text-[10px] text-slate-600" disabled title="Preview is available; commit requires impact receipt and rollback">Commit threshold</button>
                   </div>
                 </div>
-                <div className="mt-2 text-[9px] text-slate-500" data-vaa1-cluster-propagation-impact="true">Confirmation writes one canonical decision per source sample. Master Schema, the owning evidence panel, Data Maturation, Search, Traceback and publication consumers hydrate; modality and Narrative Agent consumers are added only when relevant. Merge, split and committed threshold changes remain unavailable until their lineage and rollback receipts are implemented.</div>
+                <div className="mt-2 text-[9px] text-slate-500" data-vaa1-cluster-propagation-impact="true">Confirmation writes one canonical decision per source sample. Master Schema, the owning evidence panel, Data Maturation, Search, Traceback and publication consumers hydrate; modality and Narrative Agent consumers are added only when relevant. Foley merge/split writes preserved member lineage, inverse-operation metadata and affected-family recomputation scope. Other-family structural changes and committed thresholds remain unavailable until their category contracts are implemented.</div>
               </div>
 
               {activeClusterFamily.samples.length === 0 ? <div className="mt-3 rounded border border-amber-900/40 bg-amber-950/10 p-2 text-[10px] text-amber-200">Structural workbench available; this analysis contains no registered evidence for the family. No synthetic samples are created.</div> : null}

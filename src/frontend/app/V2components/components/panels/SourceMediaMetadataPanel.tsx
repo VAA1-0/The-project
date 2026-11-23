@@ -520,6 +520,12 @@ export default function SourceMediaMetadataPanel() {
   const [narrativeDevelopment, setNarrativeDevelopment] = useState("");
   const [performanceExpression, setPerformanceExpression] = useState("");
   const [genre, setGenre] = useState("");
+  const [productionCompany, setProductionCompany] = useState("");
+  const [productionStudio, setProductionStudio] = useState("");
+  const [productionCountry, setProductionCountry] = useState("");
+  const [productionYear, setProductionYear] = useState("");
+  const [productionDate, setProductionDate] = useState("");
+  const [productionPeriod, setProductionPeriod] = useState("");
   const [genreSubtype, setGenreSubtype] = useState("");
   const [situationalGenre, setSituationalGenre] = useState("");
   const [situationalSubtype, setSituationalSubtype] = useState("");
@@ -564,6 +570,12 @@ export default function SourceMediaMetadataPanel() {
     setDescription(nextMetadata.user_annotations?.description || "");
     setPersons((nextMetadata.user_annotations?.persons || []).join(", "));
     setOrganizations((nextMetadata.user_annotations?.organizations || []).join(", "));
+    setProductionCompany(nextMetadata.user_annotations?.production_company || "");
+    setProductionStudio(nextMetadata.user_annotations?.production_studio || "");
+    setProductionCountry(nextMetadata.user_annotations?.production_country || "");
+    setProductionYear(nextMetadata.user_annotations?.production_year || "");
+    setProductionDate(nextMetadata.user_annotations?.production_date || "");
+    setProductionPeriod(nextMetadata.user_annotations?.production_period || "");
     setCharacterRoles((nextMetadata.user_annotations?.character_roles || []).join("\n"));
     setRelations(nextMetadata.user_annotations?.relations || "");
     setLocationCountry(nextMetadata.user_annotations?.location_country || "");
@@ -770,6 +782,12 @@ export default function SourceMediaMetadataPanel() {
           .split(",")
           .map((value) => value.trim())
           .filter(Boolean),
+        production_company: productionCompany,
+        production_studio: productionStudio,
+        production_country: productionCountry,
+        production_year: productionYear,
+        production_date: productionDate,
+        production_period: productionPeriod,
         character_roles: characterRoles
           .split("\n")
           .map((value) => value.trim())
@@ -857,6 +875,12 @@ export default function SourceMediaMetadataPanel() {
           .split(",")
           .map((value) => value.trim())
           .filter(Boolean),
+        production_company: productionCompany,
+        production_studio: productionStudio,
+        production_country: productionCountry,
+        production_year: productionYear,
+        production_date: productionDate,
+        production_period: productionPeriod,
         character_roles: characterRoles
           .split("\n")
           .map((value) => value.trim())

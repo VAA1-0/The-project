@@ -33,11 +33,31 @@ test("batch decisions preserve explicit user authority and domain-aware projecti
   assert.match(panel, /confirmation_is_absolute_user_authority/);
   assert.match(panel, /family\.domain === "visual"/);
   assert.match(panel, /family\.domain === "audio"/);
+  assert.match(panel, /family\.id === "foley_and_recurring_acoustic_event"[\s\S]*\["MeaningNetwork"\]/);
   assert.match(panel, /Confirm selected/);
   assert.match(panel, /Defer selected/);
   assert.match(panel, /Exclude selected/);
-  assert.match(panel, /Requires preserved family lineage and rollback receipt/);
+  assert.match(panel, /persistFoleyStructureDecision/);
+  assert.match(panel, /datascene\.governed_foley_family_structure\.v1/);
+  assert.match(panel, /data-vaa1-foley-family-merge="true"/);
+  assert.match(panel, /data-vaa1-foley-family-split="true"/);
+  assert.match(panel, /lineage_parent_refs/);
+  assert.match(panel, /rollback_operation/);
+  assert.match(panel, /unaffected_families_preserved: true/);
+  assert.match(panel, /speech_music_silence_excluded_from_foley_family: true/);
   assert.match(panel, /Commit threshold/);
+});
+
+test("Foley family extraction rejects speech, speaker, prosody, music and silence", () => {
+  assert.match(panel, /if \(\/speech\|speaker\|voice\|prosody\|music\|silence\/i\.test\(primaryKind\)\) return false/);
+  assert.match(panel, /data-vaa1-foley-family-boundary="true"/);
+  assert.match(panel, /Native acoustic measurements run offline/);
+  assert.match(panel, /measureFoleyAcoustics/);
+  assert.match(panel, /data-vaa1-run-foley-acoustic-motor="true"/);
+  assert.match(panel, /allow_model_download: false/);
+  assert.match(panel, /scan_source: true/);
+  assert.match(panel, /Automatic AST\/AudioSet labels run only from locally installed weights/);
+  assert.match(panel, /foleyAcousticMeasurementChanged/);
 });
 
 test("generic measured-embedding previews use the canonical backend route", () => {

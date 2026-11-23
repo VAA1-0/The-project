@@ -4579,7 +4579,13 @@ test("Datascene Meaning Network remains available for mature scene presence prol
   assert.match(
     meaningPlotPanel,
     /data-vaa1-meaning-network-open-own-panel="true"/,
-    "Meaning Network must expose an own-panel workspace affordance for secondary display work",
+    "Meaning Network must expose a fullscreen workspace affordance",
+  );
+
+  assert.match(
+    meaningPlotPanel,
+    /onClick=\{\(\) => setMeaningNetworkExpanded\(true\)\}[\s\S]{0,500}data-vaa1-meaning-network-fullscreen-preserves-instance="true"/,
+    "Meaning Network fullscreen must expand the mounted graph instance so loaded data and review state survive",
   );
 
   assert.match(

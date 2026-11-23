@@ -8323,10 +8323,10 @@ export default function MeaningPlotPanel({
 
             <section
               className={
-                dedicatedMeaningNetworkPanel
-                  ? "flex min-h-[620px] resize flex-col overflow-visible rounded border border-teal-700/60 bg-[#080b0b] px-4 py-3"
-                  : meaningNetworkExpanded
+                meaningNetworkExpanded
                   ? "fixed left-4 top-4 z-50 h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] resize overflow-auto rounded border border-teal-700/60 bg-[#080b0b] px-4 py-3 shadow-2xl shadow-black/70"
+                  : dedicatedMeaningNetworkPanel
+                  ? "flex min-h-[620px] resize flex-col overflow-visible rounded border border-teal-700/60 bg-[#080b0b] px-4 py-3"
                   : "max-h-[calc(100vh-170px)] overflow-auto rounded border border-teal-900/40 bg-teal-950/10 px-3 py-2"
               }
               data-vaa1-meaning-network-panel-tools="true"
@@ -8348,13 +8348,12 @@ export default function MeaningPlotPanel({
                   <button
                     type="button"
                     onClick={() => setMeaningNetworkExpanded((value) => !value)}
-                    disabled={dedicatedMeaningNetworkPanel}
                     className="rounded border border-cyan-700/70 bg-[#101010] px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-950/25"
                     data-vaa1-meaning-network-expand-toggle="true"
                   >
-                    {dedicatedMeaningNetworkPanel ? "Dedicated panel" : meaningNetworkExpanded ? "Collapse" : "Expand"}
+                    {meaningNetworkExpanded ? "Collapse" : "Expand"}
                   </button>
-                  {meaningNetworkExpanded && !dedicatedMeaningNetworkPanel ? (
+                  {meaningNetworkExpanded ? (
                     <button
                       type="button"
                       onClick={closeMeaningNetworkOverlay}
@@ -8366,23 +8365,14 @@ export default function MeaningPlotPanel({
                   ) : null}
                   <button
                     type="button"
-                    onClick={() => {
-                      eventBus.emit("openPanelRequest", {
-                        panelType: "MeaningNetwork",
-                        panelProps: {
-                          videoId: selectedVideoId,
-                          dedicatedMeaningNetworkPanel: true,
-                          initialMeaningNetworkExpanded: true,
-                          initialMeaningNetworkViewMode: "graph",
-                          forceNewPanel: true,
-                        },
-                      });
-                    }}
+                    onClick={() => setMeaningNetworkExpanded(true)}
+                    disabled={meaningNetworkExpanded}
                     className="rounded border border-cyan-700/70 bg-[#101010] px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-950/25"
                     data-vaa1-meaning-network-open-own-panel="true"
-                    title="Open a draggable dedicated Meaning Network workspace"
+                    data-vaa1-meaning-network-fullscreen-preserves-instance="true"
+                    title="Expand this Meaning Network instance without reloading its data or review state"
                   >
-                    Fullscreen workspace
+                    {meaningNetworkExpanded ? "Fullscreen active" : "Fullscreen workspace"}
                   </button>
                   <button
                     type="button"

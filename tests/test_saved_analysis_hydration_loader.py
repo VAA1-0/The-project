@@ -219,6 +219,40 @@ class SavedAnalysisHydrationLoaderTests(unittest.TestCase):
             self.assertEqual(replacement["previous_row_count"], 6)
             self.assertEqual(replacement["canonical_row_count"], 2)
 
+    def test_web_metadata_survives_empty_status_and_reopens_from_canonical_artifact(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            results_dir = Path(tmpdir)
+            analysis_id = "analysis-web-metadata-recovery"
+            analysis_dir = results_dir / analysis_id
+            source = {
+                "id": "wiki-no-time-to-die",
+                "url": "https://en.wikipedia.org/wiki/No_Time_to_Die",
+                "status": "retrieved",
+                "retrieved_at": "2026-11-21T08:00:00+00:00",
+                "fields": {"production_years": ["2021"]},
+            }
+            self.write_json(
+                analysis_dir / "source_media_web_metadata_sources.json",
+                {
+                    "schema": "datascene.web_metadata_sources.v2",
+                    "analysis_id": analysis_id,
+                    "sources": [source],
+                },
+            )
+            status = {
+                "analysis_id": analysis_id,
+                "source_media_web_metadata_sources": [],
+                "output_files": {},
+            }
+
+            hydrated = hydrate_saved_analysis_status(status, results_dir=results_dir)
+
+            self.assertEqual(hydrated["source_media_web_metadata_sources"], [source])
+            self.assertIn(
+                "source_media_web_metadata_sources",
+                hydrated["saved_analysis_hydration_audit"]["hydrated"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

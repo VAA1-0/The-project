@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://datascene.org/schemas/ontology-registry/v1",
+  "title": "Datascene Governed Ontology Registry v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "registry_version", "ontology_packs"],
+  "properties": {
+    "schema": {"const": "datascene.ontology_registry.v1"},
+    "registry_version": {"type": "string", "minLength": 1},
+    "ontology_packs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/ontology_pack"}
+    }
+  },
+  "$defs": {
+    "non_empty_string": {"type": "string", "minLength": 1},
+    "ontology_pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pack_id", "version", "title", "governance_status", "license", "scope_note", "concepts"],
+      "properties": {
+        "pack_id": {"$ref": "#/$defs/non_empty_string"},
+        "version": {"$ref": "#/$defs/non_empty_string"},
+        "title": {"$ref": "#/$defs/non_empty_string"},
+        "governance_status": {"enum": ["draft", "active", "deprecated", "retired"]},
+        "license": {"$ref": "#/$defs/non_empty_string"},
+        "scope_note": {"$ref": "#/$defs/non_empty_string"},
+        "concepts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/concept"}
+        }
+      }
+    },
+    "concept": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "concept_id", "preferred_label", "definition", "concept_kind",
+        "broader_concept_ids", "epistemic_ceiling", "applicable_lenses",
+        "required_anchor_kinds", "prohibited_inferences"
+      ],
+      "properties": {
+        "concept_id": {"$ref": "#/$defs/non_empty_string"},
+        "preferred_label": {"$ref": "#/$defs/non_empty_string"},
+        "definition": {"$ref": "#/$defs/non_empty_string"},
+        "concept_kind": {
+          "enum": ["information_object", "epistemic_object", "represented_phenomenon", "claim_kind", "relation_kind", "perspective_dimension", "perspective_value"]
+        },
+        "broader_concept_ids": {
+          "type": "array", "items": {"$ref": "#/$defs/non_empty_string"}, "uniqueItems": true
+        },
+        "epistemic_ceiling": {
+          "enum": ["observed", "detected", "measured", "corroborated", "inferred", "interpreted", "hypothesized"]
+        },
+        "applicable_lenses": {
+          "type": "array",
+          "items": {"enum": ["media", "communication", "behavior", "cross_lens"]},
+          "uniqueItems": true
+        },
+        "required_anchor_kinds": {
+          "type": "array", "items": {"$ref": "#/$defs/non_empty_string"}, "uniqueItems": true
+        },
+        "prohibited_inferences": {
+          "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/non_empty_string"}, "uniqueItems": true
+        },
+        "deprecated": {"type": "boolean"},
+        "replaced_by": {"$ref": "#/$defs/non_empty_string"}
+      }
+    }
+  }
+}

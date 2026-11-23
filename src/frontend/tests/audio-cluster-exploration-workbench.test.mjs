@@ -80,13 +80,26 @@ test("speaker and Foley confirmation use tight bounded samples without discardin
   assert.match(source, /audio\.pause\(\)/);
   assert.match(source, /validForConfirmation: member\.boundarySafe/);
   assert.match(source, /Adjusted sample must remain between 250 ms and 8 s/);
-  assert.match(source, /Foley sample exceeds one isolated sound-bite window \(3 s\)/);
+  assert.match(source, /Foley seed exceeds the concise isolated sound window \(1\.5 s\)/);
   assert.match(source, /Speech overlaps this Foley interval/);
   assert.match(source, /validForConfirmation: row\.boundarySafe/);
   assert.match(source, /data-vaa1-audio-constellation-support="true"/);
   assert.match(source, /voice similarity/);
   assert.match(source, /Master Schema presence overlap/);
   assert.match(source, /Nearest competing family/);
+});
+
+test("Foley candidates exclude generic speaker clouds and use concise measured seeds", () => {
+  assert.match(source, /const explicitFoleySampleRows = sampleRows\.filter/);
+  assert.match(source, /SPEECH_SAMPLE_PATTERN/);
+  assert.match(source, /FOLEY_MAX_SAMPLE_SECONDS = 1\.5/);
+  assert.doesNotMatch(source, /return sampleRows\.slice\(0, 200\)\.map/);
+  assert.match(source, /only measured matches may then proliferate it/);
+  assert.match(source, /function foleyRowsFromMeasurement/);
+  assert.match(source, /data-vaa1-run-foley-recognition="true"/);
+  assert.match(source, /Recognize \+ hydrate Foley/);
+  assert.match(source, /foley_acoustic_measurement/);
+  assert.match(source, /foleyAcousticMeasurementChanged/);
 });
 
 test("audio family review acknowledges saves and uses a focused assignment workspace", () => {

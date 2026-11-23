@@ -6,7 +6,7 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(__file__))
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, Body
+from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, Body, Header, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +25,8 @@ import urllib.request
 import re
 import math
 import hashlib
+import hmac
+import secrets
 import html
 from html.parser import HTMLParser
 from typing import Dict, Any, Optional, List
@@ -33,6 +35,15 @@ import csv
 import threading
 from datetime import datetime, timezone
 from src.backend.utils.runtime_executables import configure_media_executables
+from src.backend.security.access_governance import (
+    AccessGovernanceError, accept_invitation, effective_rights, issue_invitation,
+    issue_session, require_right, update_member_governance, verified_account, verify_session,
+)
+from src.backend.security.access_registry import (
+    append_access_event, load_registry, project_access_view, project_membership,
+    put_membership, save_registry, upsert_account,
+)
+from src.backend.security.blind_review import BlindReviewError, blinded_evidence_view, create_blind_review, unblind_review
 
 # ffmpeg-python and direct subprocess consumers resolve these names from PATH.
 # Installed application runtimes commonly keep them beside the active Python
@@ -71,6 +82,14 @@ from src.backend.analysis.forensic_render import (
     load_forensic_render_jobs,
     make_json_safe,
 )
+from src.backend.analysis.forensic_evidence_board import (
+    EvidenceBoardError, add_claim as add_forensic_claim, add_evidence as add_forensic_evidence,
+    decide_claim as decide_forensic_claim, load_board as load_forensic_board,
+    character_occurrence_candidates, master_schema_candidates, save_board as save_forensic_board,
+)
+from src.backend.analysis.forensic_lens_projection import (
+    ForensicLensError, project_forensic_lens,
+)
 from src.backend.analysis.source_sampler import (
     SourceSamplerError,
     create_source_sample,
@@ -108,6 +127,26 @@ from src.backend.analysis.analysis_run_record import (
 )
 from src.backend.analysis.source_import_contract import build_source_import_preflight
 from src.backend.analysis.release_capability_register import release_capability_account
+from src.backend.analysis.exploratory_cluster_comparison import build_video_cluster_comparison
+from src.backend.analysis.exploratory_cluster_corpus_comparison import (
+    assess_cluster_corpus_edition_freshness,
+    build_cluster_corpus_edition,
+    build_corpus_cluster_comparison,
+    build_portable_corpus_comparison_bundle,
+    validate_portable_corpus_comparison_bundle,
+)
+from src.backend.analysis.foley_acoustic_embedding import (
+    AST_MODEL_ID,
+    ast_runtime_state,
+    load_ast_recognizer,
+    write_foley_acoustic_measurement,
+)
+from src.backend.analysis.transcript_ab_experiment import (
+    build_ab_report,
+    build_transcript_layers,
+    runtime_readiness as transcript_experiment_runtime_readiness,
+    write_ab_report,
+)
 
 # A laptop analysis process must not admit concurrent heavyweight model runs.
 # The visual stack (PyTorch/Metal plus video decoders) can otherwise exhaust the
@@ -299,6 +338,7 @@ from src.backend.analysis.execution_graph_planner import load_execution_graph, p
 from src.backend.analysis.reproducible_measurement import ReproducibleMeasurementService
 from src.backend.analysis.shot_boundary_measurement import measure_shot_boundaries
 from src.backend.analysis.spatial_tone_measurement import measure_spatial_tone
+from src.backend.analysis.media_audio_quality import measure_media_audio_quality
 from src.backend.analysis.adaptive_visual_measurement import measure_adaptive_visual
 from src.backend.analysis.set_location_recognition import measure_set_location_recurrence
 from src.backend.analysis.interpretation_registry import InterpretationRegistry
@@ -358,6 +398,14 @@ from src.backend.analysis.vocabulary_service import (
     public_registry,
     resolve_term,
 )
+from src.backend.analysis.ontology_service import (
+    OntologyError,
+    list_ontology_packs,
+    load_ontology_registry,
+    public_ontology_registry,
+    resolve_concept,
+    validate_concept_application,
+)
 from fastapi import Form
 
 
@@ -392,6 +440,7 @@ STATIC_DIR = Path("static")
 IMPORTED_WORK_DIR = Path("outputs/imported_work")
 TAXONOMY_DIR = Path("outputs/taxonomy")
 PUBLICATION_DIR = Path("outputs/publications")
+ACCESS_REGISTRY_PATH = RESULTS_DIR / "access" / "registry.json"
 SHARED_TAXONOMY_PATH = TAXONOMY_DIR / "shared_taxonomy.json"
 CVAT_BRIDGE_BASE = os.getenv("CVAT_BRIDGE_URL", "http://localhost:3001")
 
@@ -1638,7 +1687,7 @@ def collect_web_metadata_character_role_candidates(status: Dict[str, Any]) -> Li
         ),
     )
     for source in sorted_sources:
-        if str(source.get("status") or "").lower() not in {"", "ok", "success", "saved"}:
+        if str(source.get("status") or "").lower() not in {"", "ok", "success", "saved", "retrieved"}:
             continue
         fields = source.get("fields") if isinstance(source.get("fields"), dict) else {}
         for role in fields.get("character_roles") or []:
@@ -1661,7 +1710,7 @@ def collect_web_metadata_character_definitions(status: Dict[str, Any]) -> List[D
         ),
     )
     for source in sorted_sources:
-        if str(source.get("status") or "").lower() not in {"", "ok", "success", "saved"}:
+        if str(source.get("status") or "").lower() not in {"", "ok", "success", "saved", "retrieved"}:
             continue
         fields = source.get("fields") if isinstance(source.get("fields"), dict) else {}
         for role in fields.get("character_roles") or []:
@@ -1960,6 +2009,13 @@ def extract_wikipedia_metadata_profile(html_text: str) -> Dict[str, Any]:
         "persons": [],
         "character_roles": [],
         "production_crew": [],
+        "production_companies": [],
+        "production_countries": [],
+        "release_dates": [],
+        "production_years": [],
+        "runtime": "",
+        "languages": [],
+        "distributors": [],
         "places": [],
         "dates": [],
         "keywords": [],
@@ -1971,6 +2027,13 @@ def extract_wikipedia_metadata_profile(html_text: str) -> Dict[str, Any]:
     persons: List[str] = []
     character_roles: List[Dict[str, str]] = []
     production_crew: List[Dict[str, str]] = []
+    production_companies: List[str] = []
+    production_countries: List[str] = []
+    release_dates: List[str] = []
+    production_years: List[str] = []
+    languages: List[str] = []
+    distributors: List[str] = []
+    runtime = ""
     places: List[str] = []
     dates: List[str] = []
     keywords: List[str] = []
@@ -2002,10 +2065,16 @@ def extract_wikipedia_metadata_profile(html_text: str) -> Dict[str, Any]:
             td_match = re.search(r"(?is)<td\b[^>]*>(.*?)</td>", row_html)
             if not th_match or not td_match:
                 continue
-            key = strip_html_fragment(th_match.group(1)).lower()
+            # Wikipedia frequently splits infobox labels with <br>, e.g.
+            # "Production<br>companies". Preserve the word boundary so the
+            # governed field router does not silently miss the row.
+            key_html = re.sub(r"(?is)<br\s*/?>", " ", th_match.group(1))
+            key = strip_html_fragment(key_html).lower()
             td_html = td_match.group(1)
             link_values = extract_link_texts(td_html, limit=24)
-            text_value = strip_html_fragment(td_html)
+            text_value = strip_html_fragment(
+                re.sub(r"(?is)<br\s*/?>", "; ", td_html)
+            )
             values = link_values or split_metadata_text_values(text_value, limit=18)
             if any(term in key for term in ("directed", "screenplay", "story", "produced", "cinematography", "edited", "music")):
                 for person in values:
@@ -2014,6 +2083,26 @@ def extract_wikipedia_metadata_profile(html_text: str) -> Dict[str, Any]:
                         {"person": person, "department": key},
                         limit=32,
                     )
+            if any(term in key for term in ("production companies", "production company", "studio")):
+                for value in values:
+                    append_unique_text(production_companies, value, limit=24)
+            if any(term in key for term in ("distributed by", "distributor")):
+                for value in values:
+                    append_unique_text(distributors, value, limit=18)
+            if key in {"country", "countries", "country of origin"}:
+                for value in values:
+                    append_unique_text(production_countries, value, limit=18)
+            if "release date" in key:
+                release_values = split_metadata_text_values(text_value, limit=18) or values
+                for value in release_values:
+                    append_unique_text(release_dates, value, limit=18)
+                    for year in re.findall(r"\b(?:18|19|20)\d{2}\b", value):
+                        append_unique_text(production_years, year, limit=8)
+            if key == "running time":
+                runtime = clean_source_label(text_value)
+            if key in {"language", "languages"}:
+                for value in values:
+                    append_unique_text(languages, value, limit=18)
 
     cast_section = wikipedia_section_html(html_text, "Cast")
     for item_match in re.finditer(r"(?is)<li\b[^>]*>(.*?)</li>", cast_section):
@@ -2072,6 +2161,13 @@ def extract_wikipedia_metadata_profile(html_text: str) -> Dict[str, Any]:
     profile["persons"] = persons
     profile["character_roles"] = character_roles
     profile["production_crew"] = production_crew
+    profile["production_companies"] = production_companies
+    profile["production_countries"] = production_countries
+    profile["release_dates"] = release_dates
+    profile["production_years"] = production_years
+    profile["runtime"] = runtime
+    profile["languages"] = languages
+    profile["distributors"] = distributors
     profile["places"] = places
     profile["dates"] = dates
     profile["keywords"] = keywords
@@ -2161,6 +2257,12 @@ def parse_web_metadata_html(html_text: str, source_url: str, retrieved_at: str) 
         append_unique_text(persons, person, limit=32)
     character_roles: List[Dict[str, str]] = list(wikipedia_profile.get("character_roles") or [])
     production_crew: List[Dict[str, str]] = list(wikipedia_profile.get("production_crew") or [])
+    production_companies: List[str] = list(wikipedia_profile.get("production_companies") or [])
+    production_countries: List[str] = list(wikipedia_profile.get("production_countries") or [])
+    release_dates: List[str] = list(wikipedia_profile.get("release_dates") or [])
+    production_years: List[str] = list(wikipedia_profile.get("production_years") or [])
+    languages: List[str] = list(wikipedia_profile.get("languages") or [])
+    distributors: List[str] = list(wikipedia_profile.get("distributors") or [])
     for place in wikipedia_profile.get("places") or []:
         append_unique_text(places, place, limit=28)
     for date_value in wikipedia_profile.get("dates") or []:
@@ -2214,6 +2316,13 @@ def parse_web_metadata_html(html_text: str, source_url: str, retrieved_at: str) 
         "persons": persons,
         "character_roles": character_roles,
         "production_crew": production_crew,
+        "production_companies": production_companies,
+        "production_countries": production_countries,
+        "release_dates": release_dates,
+        "production_years": production_years,
+        "runtime": wikipedia_profile.get("runtime") or "",
+        "languages": languages,
+        "distributors": distributors,
         "places": places,
         "dates": dates,
         "keywords": keywords,
@@ -2238,6 +2347,13 @@ def parse_web_metadata_html(html_text: str, source_url: str, retrieved_at: str) 
         ("persons", fields.get("persons"), "jsonld/meta/infobox/cast"),
         ("character_roles", [format_character_role_candidate(role) for role in fields.get("character_roles", [])], "wikipedia/cast_role_descriptions"),
         ("production_crew", [format_production_crew_candidate(role) for role in fields.get("production_crew", [])], "wikipedia/infobox_production_crew"),
+        ("production_companies", fields.get("production_companies"), "wikipedia/infobox/production_companies"),
+        ("production_countries", fields.get("production_countries"), "wikipedia/infobox/countries"),
+        ("release_dates", fields.get("release_dates"), "wikipedia/infobox/release_dates"),
+        ("production_years", fields.get("production_years"), "wikipedia/infobox/release_dates"),
+        ("runtime", fields.get("runtime"), "wikipedia/infobox/running_time"),
+        ("languages", fields.get("languages"), "wikipedia/infobox/languages"),
+        ("distributors", fields.get("distributors"), "wikipedia/infobox/distributor"),
         ("places", fields.get("places"), "jsonld/meta/infobox/filming"),
         ("dates", fields.get("dates"), "jsonld/meta/infobox/article_body"),
         ("keywords", fields.get("keywords"), "meta/jsonld/categories"),
@@ -2303,6 +2419,9 @@ def harvest_web_address_metadata(source_url: str) -> Dict[str, Any]:
         "status": "retrieved",
         "http_status": status_code,
         "content_type": content_type,
+        "content_bytes": len(raw),
+        "content_sha256": hashlib.sha256(raw).hexdigest(),
+        "harvest_contract": "datascene.web_metadata.v2",
         **parsed_metadata,
     }
 
@@ -3129,6 +3248,12 @@ def resolve_source_media_annotations(status: Dict[str, Any], stored_probe: Dict[
         "description",
         "persons",
         "organizations",
+        "production_company",
+        "production_studio",
+        "production_country",
+        "production_year",
+        "production_date",
+        "production_period",
         "character_roles",
         "character_definitions",
         "narrative_agent_profiles",
@@ -3366,6 +3491,38 @@ def write_source_media_metadata_files(
 
     analysis_dir = RESULTS_DIR / analysis_id
     analysis_dir.mkdir(parents=True, exist_ok=True)
+    # Web harvests are governed source evidence, not disposable panel state.
+    # Reconcile every durable surface before rebuilding the metadata payload.
+    # This is deliberately global: no title- or project-specific recovery path
+    # is allowed, and an empty in-memory collection cannot erase a harvest that
+    # survived in either the metadata artifact or the dedicated source ledger.
+    current_sources = status.get("source_media_web_metadata_sources")
+    stored_metadata = status.get("source_media_metadata")
+    stored_annotations = (
+        stored_metadata.get("user_annotations", {})
+        if isinstance(stored_metadata, dict)
+        else {}
+    )
+    stored_sources = stored_annotations.get("web_metadata_sources")
+    output_files = status.get("output_files") if isinstance(status.get("output_files"), dict) else {}
+    ledger_candidates = [
+        output_files.get("source_media_web_metadata_sources"),
+        analysis_dir / "source_media_web_metadata_sources.json",
+    ]
+    durable_sources: List[Dict[str, Any]] = []
+    for candidate in ledger_candidates:
+        payload = read_json_any_artifact(candidate)
+        rows = payload.get("sources") if isinstance(payload, dict) else None
+        if isinstance(rows, list):
+            durable_sources.extend(row for row in rows if isinstance(row, dict))
+    reconciled_sources = dedupe_web_metadata_sources(
+        [
+            *([row for row in current_sources if isinstance(row, dict)] if isinstance(current_sources, list) else []),
+            *([row for row in stored_sources if isinstance(row, dict)] if isinstance(stored_sources, list) else []),
+            *durable_sources,
+        ]
+    )
+    status["source_media_web_metadata_sources"] = reconciled_sources
     metadata_payload = build_source_media_metadata_payload(status)
     status["source_media_metadata"] = metadata_payload
 
@@ -3388,6 +3545,18 @@ def write_source_media_metadata_files(
     output_files = status.setdefault("output_files", {})
     output_files["source_media_metadata_json"] = str(json_path)
     output_files["source_media_metadata_csv"] = str(csv_path)
+    web_sources_path = analysis_dir / "source_media_web_metadata_sources.json"
+    web_sources_payload = {
+        "schema": "datascene.web_metadata_sources.v2",
+        "analysis_id": analysis_id,
+        "updated_at": utc_now_iso(),
+        "sources": dedupe_web_metadata_sources(
+            list(status.get("source_media_web_metadata_sources") or [])
+        ),
+    }
+    with json_transaction_lock(web_sources_path):
+        write_recoverable_json(web_sources_path, web_sources_payload)
+    output_files["source_media_web_metadata_sources"] = str(web_sources_path)
     refresher = globals().get("refresh_master_schema_metadata_surfaces")
     if refresh_master_schema and callable(refresher):
         try:
@@ -3412,6 +3581,9 @@ def build_annotation_corrections_payload(status: Dict[str, Any]) -> Dict[str, An
         "manual_transcript_entries": corrections.get("manual_transcript_entries", []),
         "manual_visual_annotations": corrections.get("manual_visual_annotations", []),
         "proliferation_decisions": corrections.get("proliferation_decisions", []),
+        "communication_attribute_corrections": corrections.get(
+            "communication_attribute_corrections", []
+        ),
         "master_schema_presence_intervals": corrections.get(
             "master_schema_presence_intervals", []
         ),
@@ -3430,6 +3602,7 @@ ANNOTATION_CORRECTION_COLLECTIONS = (
     "manual_transcript_entries",
     "manual_visual_annotations",
     "proliferation_decisions",
+    "communication_attribute_corrections",
     "master_schema_presence_intervals",
     "meaning_network_custom_lanes",
 )
@@ -8700,6 +8873,7 @@ def infer_output_files_from_bundle(extract_dir: Path, bundle_stem: str) -> Dict[
         "quan_analysis.json": "quan_analysis",
         "source_media_metadata.json": "source_media_metadata_json",
         "source_media_metadata.csv": "source_media_metadata_csv",
+        "source_media_web_metadata_sources.json": "source_media_web_metadata_sources",
         "annotation_corrections.json": "annotation_corrections",
         "pos_matrix.json": "pos_matrix",
         "quant_matrix.json": "quant_matrix",
@@ -8860,6 +9034,13 @@ def register_imported_analysis(
             manifest.get("source_media_metadata", {}).get("user_annotations", {})
             if isinstance(manifest.get("source_media_metadata"), dict)
             else {}
+        ),
+        "source_media_web_metadata_sources": (
+            manifest.get("source_media_metadata", {})
+            .get("user_annotations", {})
+            .get("web_metadata_sources", [])
+            if isinstance(manifest.get("source_media_metadata"), dict)
+            else []
         ),
     }
     append_analysis_event(
@@ -10901,6 +11082,169 @@ async def explore_empirical_clusters_endpoint(
     return make_json_safe(result)
 
 
+@app.get("/api/analysis/{analysis_id}/transcript/ab-experiment/readiness", response_model=dict)
+async def transcript_ab_experiment_readiness_endpoint(analysis_id: str) -> dict:
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return make_json_safe({
+        "analysis_id": analysis_id,
+        "runtime": transcript_experiment_runtime_readiness(),
+        "write_effect": "none",
+        "promotion_effect": "none",
+    })
+
+
+@app.post("/api/analysis/{analysis_id}/transcript/ab-experiment/evaluate", response_model=dict)
+async def evaluate_transcript_ab_experiment_endpoint(
+    analysis_id: str,
+    payload: Dict[str, Any] = Body(...),
+) -> dict:
+    """Compare a candidate transcript without replacing canonical transcript data."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    candidate = payload.get("candidate")
+    reviewed_reference = payload.get("reviewed_reference")
+    if not isinstance(candidate, dict) or not isinstance(reviewed_reference, dict):
+        raise HTTPException(status_code=422, detail={
+            "code": "TRANSCRIPT_AB_REFERENCE_REQUIRED",
+            "message": "Candidate and human-reviewed reference transcripts are required; detector output cannot grade itself.",
+        })
+    source_audio_fingerprint = str(payload.get("source_audio_fingerprint") or "").strip()
+    if not source_audio_fingerprint:
+        raise HTTPException(status_code=422, detail={
+            "code": "TRANSCRIPT_AB_AUDIO_FINGERPRINT_REQUIRED",
+            "message": "A source audio fingerprint is required to prove that baseline and candidate used the same audio extraction.",
+        })
+    baseline = payload.get("baseline")
+    if not isinstance(baseline, dict):
+        baseline = artifact_payload_from_status_any(status, "transcript")
+    if not isinstance(baseline, dict):
+        raise HTTPException(status_code=409, detail={
+            "code": "BASELINE_TRANSCRIPT_UNAVAILABLE",
+            "message": "The present Datascene transcript is unavailable for a same-audio comparison.",
+        })
+    report = build_ab_report(
+        analysis_id=analysis_id,
+        baseline=baseline,
+        candidate=candidate,
+        reviewed_reference=reviewed_reference,
+        source_audio_fingerprint=source_audio_fingerprint,
+        candidate_configuration=payload.get("candidate_configuration") if isinstance(payload.get("candidate_configuration"), dict) else None,
+    )
+    layers = build_transcript_layers(
+        raw=payload.get("raw_candidate") if isinstance(payload.get("raw_candidate"), dict) else candidate,
+        aligned=candidate,
+        reviewed=reviewed_reference,
+    )
+    request_id = str(payload.get("request_id") or f"transcript-ab-{uuid.uuid4()}")
+    safe_request_id = "".join(character if character.isalnum() or character in {"-", "_"} else "_" for character in request_id)[:96]
+    analysis_dir = RESULTS_DIR / analysis_id
+    report_path = analysis_dir / f"transcript_ab_experiment_{safe_request_id}.json"
+    layers_path = analysis_dir / f"transcript_layers_{safe_request_id}.json"
+    write_ab_report(report_path, report)
+    write_ab_report(layers_path, layers)
+    receipt = {
+        "request_id": request_id, "status": report["experiment_status"],
+        "report_path": str(report_path), "layers_path": str(layers_path),
+        "baseline_wer": report["baseline"]["metrics"]["word_error_rate"],
+        "candidate_wer": report["candidate"]["metrics"]["word_error_rate"],
+        "promotion_effect": "none", "updated_at": utc_now_iso(),
+    }
+    status.setdefault("transcript_ab_experiments", [])
+    status["transcript_ab_experiments"] = [receipt, *[row for row in status["transcript_ab_experiments"] if row.get("request_id") != request_id]][:25]
+    status.setdefault("internal_artifacts", {})[f"transcript_ab_experiment:{request_id}"] = str(report_path)
+    append_analysis_event(status, "transcript_ab_experiment_evaluated", details=receipt)
+    persist_analysis_record_for_status(status)
+    return make_json_safe({**report, "transcript_layers": layers, "persistence": receipt})
+
+
+@app.post("/api/analysis/{analysis_id}/foley/acoustic/measure", response_model=dict)
+async def measure_foley_acoustics_endpoint(
+    analysis_id: str,
+    payload: Dict[str, Any] = Body(default={}),
+) -> dict:
+    """Measure Foley acoustics and optionally run the licensed local AST provider."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    if ANALYSIS_EXECUTION_LOCK.locked():
+        raise HTTPException(status_code=409, detail={"code": "ANALYSIS_RUNTIME_BUSY", "message": "Foley measurement is waiting for the active heavyweight analysis to finish.", "retryable": True})
+    output_files = status.get("output_files") if isinstance(status.get("output_files"), dict) else {}
+    audio_analysis = ((status.get("results") or {}).get("audio_analysis") or {}) if isinstance(status.get("results"), dict) else {}
+    audio_path = Path(str(output_files.get("audio") or audio_analysis.get("audio_path") or ""))
+    if not audio_path.is_file():
+        raise HTTPException(status_code=409, detail={"code": "FOLEY_SOURCE_AUDIO_UNAVAILABLE", "message": "The extracted source WAV is required for Foley measurement."})
+    supplied_events = payload.get("events") if isinstance(payload.get("events"), list) else None
+    event_payload = artifact_payload_from_status_any(status, "audio_event_intervals", "audio_event_intervals_json")
+    events = supplied_events if supplied_events is not None else (event_payload.get("intervals") or [] if isinstance(event_payload, dict) else [])
+    recognizer = None
+    semantic_requested = bool(payload.get("semantic_recognition"))
+    allow_download = bool(payload.get("allow_model_download"))
+    semantic_state = ast_runtime_state(model_id=str(payload.get("model_id") or AST_MODEL_ID))
+    if semantic_requested and (semantic_state.get("status") == "available_local" or allow_download):
+        try:
+            recognizer = await asyncio.to_thread(load_ast_recognizer, model_id=str(payload.get("model_id") or AST_MODEL_ID), allow_download=allow_download)
+            semantic_state = {"status": "active", **getattr(recognizer, "provider", {})}
+        except Exception as exc:
+            semantic_state = {**semantic_state, "status": "activation_failed", "reason": f"{type(exc).__name__}: {exc}"}
+    if recognizer is not None and bool(payload.get("scan_source", True)):
+        # Automatic discovery scans only intervals not already governed as
+        # speech/music/silence. Every resulting label remains a candidate.
+        blockers: List[tuple[float, float]] = []
+        for row in events:
+            if not isinstance(row, dict):
+                continue
+            kind = str(row.get("event_type") or row.get("type") or row.get("label") or "").lower()
+            if not any(value in kind for value in ("speech", "music", "silence")):
+                continue
+            start, end = master_schema_interval_seconds(row)
+            if start is not None and end is not None:
+                blockers.append((start, end))
+        duration = get_wav_duration_seconds(audio_path) or 0.0
+        # Point-Foley seeds stay concise; repeated occurrences become separate
+        # similarity candidates instead of one long, semantically mixed sample.
+        window_seconds = max(0.5, min(1.5, float(payload.get("scan_window_seconds") or 1.0)))
+        hop_seconds = max(0.25, min(window_seconds, float(payload.get("scan_hop_seconds") or 0.5)))
+        scan_events = []
+        cursor = 0.0
+        while cursor < duration:
+            end = min(duration, cursor + window_seconds)
+            overlap = any(max(cursor, left) < min(end, right) for left, right in blockers)
+            if not overlap and end - cursor >= 0.5:
+                scan_events.append({"event_id": f"foley-scan:{cursor:.3f}:{end:.3f}", "label": "unclassified acoustic window", "event_type": "foley_scan_candidate", "start": cursor, "end": end, "source_ref": f"source_audio:{cursor:.3f}-{end:.3f}"})
+            cursor += hop_seconds
+        events = [*events, *scan_events]
+    request_id = str(payload.get("request_id") or f"foley-acoustic-{uuid.uuid4()}")
+    safe_request_id = "".join(character if character.isalnum() or character in {"-", "_"} else "_" for character in request_id)[:96]
+    output_path = RESULTS_DIR / analysis_id / f"foley_acoustic_measurement_{safe_request_id}.json"
+    affected = payload.get("affected_family_ids") if isinstance(payload.get("affected_family_ids"), list) else []
+
+    def run_measurement() -> Dict[str, Any]:
+        with ANALYSIS_EXECUTION_LOCK:
+            return write_foley_acoustic_measurement(analysis_id, audio_path=audio_path, events=events, output_json_path=output_path, affected_family_ids=affected, semantic_recognizer=recognizer)
+
+    result = await asyncio.to_thread(run_measurement)
+    result["semantic_recognition"] = {"requested": semantic_requested, **semantic_state}
+    result["provider"]["semantic_classifier"] = semantic_state if semantic_requested else None
+    # Persist the activation account alongside the private embedding sidecar.
+    output_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    summary = {"request_id": request_id, "status": result.get("status"), "semantic_recognition": result["semantic_recognition"], "counts": result.get("counts"), "source_scan": {"enabled": recognizer is not None and bool(payload.get("scan_source", True)), "speech_music_silence_excluded": True}, "output_json_path": str(output_path), "updated_at": utc_now_iso()}
+    status.setdefault("foley_acoustic_measurements", [])
+    status["foley_acoustic_measurements"] = [summary, *[row for row in status.get("foley_acoustic_measurements", []) if row.get("request_id") != request_id]][:25]
+    status.setdefault("internal_artifacts", {})[f"foley_acoustic_measurement:{request_id}"] = str(output_path)
+    public_result = dict(result)
+    private_embeddings = public_result.pop("embedding_index", {})
+    public_result["embedding_storage"] = {"status": "local_sidecar", "embedding_count": len(private_embeddings), "export_default": "withheld", "artifact_ref": str(output_path)}
+    # Durable UI hydration boundary. The private embedding vectors remain only
+    # in the sidecar; source-timed candidates and governance metadata reopen.
+    status["foley_acoustic_measurement"] = public_result
+    append_analysis_event(status, "foley_acoustic_measurement_completed", details=summary)
+    persist_analysis_record_for_status(status)
+    return make_json_safe(public_result)
+
+
 @app.get("/api/analysis/{analysis_id}/objects/source-crop")
 async def get_object_source_crop(
     analysis_id: str,
@@ -11692,6 +12036,14 @@ async def get_analysis_status(analysis_id: str) -> dict:
         or read_json_artifact_if_available(
             (status.get("output_files") or {}).get("audio_analysis_parity")
         ),
+        "foley_acoustic_measurement": status.get("foley_acoustic_measurement")
+        or (
+            (lambda payload: ({key: value for key, value in payload.items() if key != "embedding_index"} if isinstance(payload, dict) else None))(
+                read_json_any_artifact((status.get("foley_acoustic_measurements") or [{}])[0].get("output_json_path"))
+            )
+            if status.get("foley_acoustic_measurements")
+            else None
+        ),
     }
 
     source_video_path = status.get("source_video_path")
@@ -12335,6 +12687,22 @@ async def confirm_project_narrative_agent_evidence(
                 existing_id = str(semantic_duplicate.get("id") or evidence_id)
                 duplicate_of = existing_id
                 result_status = "unchanged"
+                if existing is semantic_duplicate and modality == "transcript_audio":
+                    replacement = {
+                        "target_start_timestamp": start,
+                        "target_end_timestamp": end,
+                        "original_value": str(payload.get("original_text") or ""),
+                        "corrected_value": str(payload.get("transcript_text") or payload.get("original_text") or ""),
+                        "speaker_label": str(payload.get("source_ref") or ""),
+                        "speaker_confirmation": agent,
+                        "scene_id": str(payload.get("scene_id") or ""),
+                        "analyst_note": str(payload.get("note") or ""),
+                        "manual_confirmation_event": event,
+                    }
+                    if any(semantic_duplicate.get(key) != value for key, value in replacement.items()):
+                        semantic_duplicate.update(replacement)
+                        semantic_duplicate["updated_at"] = now
+                        result_status = "updated"
                 if evidence_id != existing_id:
                     semantic_duplicate.setdefault("confirmation_receipts", []).append({
                         "receipt_id": evidence_id,
@@ -12510,6 +12878,77 @@ async def confirm_project_narrative_agent_evidence(
         "continuity_projection": projection,
         "content_checksum": project_result["state"].get("content_checksum"),
         "saloon_doors": ["video", "audio", "transcript", "narrative_agent", "meaning_plot", "master_schema", "data_maturation", "search", "traceback", "measurements"],
+    })
+
+
+@app.post("/api/projects/{project_id}/communication-attribute-corrections", response_model=dict)
+async def save_project_communication_attribute_correction(
+    project_id: str,
+    payload: Dict[str, Any] = Body(...),
+) -> dict:
+    """Save one mature analyst correction to a source-linked Communications row."""
+    records = continuity_project_records(project_id)
+    analysis_id = str(payload.get("analysis_id") or "").strip()
+    status = next((row for row in records if str(row.get("analysis_id") or "") == analysis_id), None)
+    if status is None:
+        raise HTTPException(status_code=403, detail="Analysis artifact is outside this project")
+    family_id = str(payload.get("family_id") or "").strip()
+    record_id = str(payload.get("record_id") or "").strip()
+    if not family_id or not record_id:
+        raise HTTPException(status_code=400, detail="A Communications family and source record are required")
+    supplied_values = payload.get("values") if isinstance(payload.get("values"), dict) else {}
+    values = {
+        key: str(supplied_values.get(key) or "").strip()
+        for key in ("class", "evidence", "basis")
+        if str(supplied_values.get(key) or "").strip()
+    }
+    if not values:
+        raise HTTPException(status_code=400, detail="At least one corrected data attribute is required")
+    correction_id = f"communication:{family_id}:{record_id}"
+    now = utc_now_iso()
+    try:
+        with correction_write_lock(RESULTS_DIR.parent.parent, analysis_id):
+            corrections = json.loads(json.dumps(canonical_clock_corrections(analysis_id, status)))
+            collection = corrections.setdefault("communication_attribute_corrections", [])
+            existing = next((row for row in collection if isinstance(row, dict) and str(row.get("id") or "") == correction_id), None)
+            correction = existing if existing is not None else {"id": correction_id}
+            correction.update({
+                "family_id": family_id,
+                "record_id": record_id,
+                "start_seconds": float(payload.get("start_seconds") or 0),
+                "end_seconds": float(payload.get("end_seconds") or payload.get("start_seconds") or 0),
+                "values": {**(correction.get("values") if isinstance(correction.get("values"), dict) else {}), **values},
+                "authority": "explicit_user_correction",
+                "maturity": "mature_user_correction",
+                "master_schema_status": "mature_user_confirmation",
+                "updated_at": now,
+                "updated_by": str(payload.get("created_by") or "analyst"),
+            })
+            if existing is None:
+                collection.append(correction)
+            corrections.update({"version": 1, "updated_at": now, "updated_by": correction["updated_by"], "correction_generation": uuid.uuid4().hex})
+            status["annotation_corrections"] = corrections
+            write_annotation_corrections_file(status, refresh_master_schema=True)
+            append_analysis_event(status, "communication_attribute_corrected", details={"family_id": family_id, "record_id": record_id, "attributes": sorted(values)})
+            persist_analysis_record_for_status(status)
+            if status.get("status") != "processing":
+                threading.Thread(
+                    target=refresh_annotation_dependent_surfaces_when_idle,
+                    args=(status,), daemon=True, name=f"communication-correction-{analysis_id[:8]}",
+                ).start()
+    except CorrectionWriteBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "1"}) from exc
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return make_json_safe({
+        "status": "updated" if existing is not None else "saved",
+        "analysis_id": analysis_id,
+        "family_id": family_id,
+        "record_id": record_id,
+        "values": correction["values"],
+        "maturity": "mature_user_correction",
+        "master_schema_status": "mature_user_confirmation",
+        "saloon_doors": ["communications_lens", "master_schema", "data_maturation", "search", "traceback"],
     })
 
 
@@ -12942,6 +13381,7 @@ async def download_file(analysis_id: str, file_type: str):
             "active_speaker_synchrony.json",
             "application/json",
         ),
+        "media_audio_quality": ("media_audio_quality.json", "application/json"),
         "body_movement_detections": (
             "body_movement_detections.json",
             "application/json",
@@ -12989,6 +13429,7 @@ async def download_file(analysis_id: str, file_type: str):
         "quan_analysis": ("quan_analysis.json", "application/json"),
         "source_media_metadata_json": ("source_media_metadata.json", "application/json"),
         "source_media_metadata_csv": ("source_media_metadata.csv", "text/csv"),
+        "source_media_web_metadata_sources": ("source_media_web_metadata_sources.json", "application/json"),
         "annotation_corrections": ("annotation_corrections.json", "application/json"),
         "pos_matrix": ("pos_matrix.json", "application/json"),
         "quant_matrix": ("quant_matrix.json", "application/json"),
@@ -13113,12 +13554,14 @@ async def download_bundle(analysis_id: str):
         "quan_analysis": "quan_analysis.json",
         "source_media_metadata_json": "source_media_metadata.json",
         "source_media_metadata_csv": "source_media_metadata.csv",
+        "source_media_web_metadata_sources": "source_media_web_metadata_sources.json",
         "annotation_corrections": "annotation_corrections.json",
         "pos_matrix": "pos_matrix.json",
         "quant_matrix": "quant_matrix.json",
         "face_anonymization_manifest": "face_anonymization_manifest.json",
         "shot_boundaries": "shot_boundaries.json",
         "spatial_tone_scan": "spatial_tone_scan.json",
+        "media_audio_quality": "media_audio_quality.json",
         "adaptive_visual_scan": "adaptive_visual_scan.json",
         "set_location_recognition": "set_location_recognition.json",
         "native_statistical_interpretation": "native_statistical_interpretation.json",
@@ -13208,6 +13651,7 @@ def build_project_bundle_file(payload: Dict[str, Any]) -> Dict[str, Any]:
         "quan_analysis": "quan_analysis.json",
         "source_media_metadata_json": "source_media_metadata.json",
         "source_media_metadata_csv": "source_media_metadata.csv",
+        "source_media_web_metadata_sources": "source_media_web_metadata_sources.json",
         "annotation_corrections": "annotation_corrections.json",
         "quant_matrix": "quant_matrix.json",
         "face_anonymization_manifest": "face_anonymization_manifest.json",
@@ -14155,6 +14599,12 @@ def update_source_media_metadata(
                     "description",
                     "persons",
                     "organizations",
+                    "production_company",
+                    "production_studio",
+                    "production_country",
+                    "production_year",
+                    "production_date",
+                    "production_period",
                     "character_roles",
                     "character_definitions",
                     "narrative_agent_profiles",
@@ -14227,6 +14677,571 @@ async def resolve_canonical_vocabulary_term(payload: Dict[str, Any] = Body(...))
     except (OSError, ValueError, VocabularyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "resolved", "term": term}
+
+
+def _session_secret() -> str:
+    secret = os.getenv("DATASCENE_SESSION_SIGNING_SECRET", "")
+    if len(secret) >= 32:
+        return secret
+    if os.getenv("DATASCENE_DEPLOYMENT_MODE", "local_desktop") != "local_desktop":
+        raise HTTPException(status_code=503, detail="Sign-in is not configured")
+    key_path = RESULTS_DIR / "access" / "local_session_signing.key"
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    if key_path.exists():
+        stored = key_path.read_text(encoding="utf-8").strip()
+        if len(stored) >= 32:
+            return stored
+    stored = secrets.token_urlsafe(48)
+    key_path.write_text(stored, encoding="utf-8")
+    try:
+        key_path.chmod(0o600)
+    except OSError:
+        pass
+    return stored
+
+
+def _signed_in_account(authorization: Optional[str]) -> Dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="A signed-in analyst session is required")
+    try:
+        session = verify_session(authorization[7:].strip(), _session_secret())
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    account = next((row for row in registry.get("accounts", []) if row.get("analyst_id") == session.get("analyst_id")), None)
+    if not account:
+        raise HTTPException(status_code=401, detail="Signed-in analyst account is unavailable")
+    return dict(account)
+
+
+def _scoped_member(account: Dict[str, Any], project_id: str, workspace_id: str) -> Dict[str, Any]:
+    member = project_membership(load_registry(ACCESS_REGISTRY_PATH), account["analyst_id"], project_id, workspace_id)
+    if not member:
+        raise HTTPException(status_code=403, detail="No active membership exists in this project boundary")
+    member["effective_rights"] = effective_rights(member.get("roles") or [], member.get("explicit_rights") or [])
+    return member
+
+
+def _apply_configured_bootstrap(registry: Dict[str, Any], account: Dict[str, Any]) -> None:
+    subject = os.getenv("DATASCENE_BOOTSTRAP_ADMIN_SUBJECT", "")
+    project_id = os.getenv("DATASCENE_BOOTSTRAP_PROJECT_ID", "")
+    workspace_id = os.getenv("DATASCENE_BOOTSTRAP_WORKSPACE_ID", "default")
+    if subject and project_id and hmac.compare_digest(str(account.get("subject") or ""), subject):
+        put_membership(registry, {"analyst_id": account["analyst_id"], "project_id": project_id, "workspace_id": workspace_id, "roles": ["project_admin"], "explicit_rights": [], "membership_status": "active", "source": "configured_bootstrap"})
+
+
+def _forensic_board_context(analysis_id: str, project_id: str, workspace_id: str, authorization: Optional[str]) -> tuple[Dict[str, Any], Dict[str, Any], Path]:
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    account = _signed_in_account(authorization)
+    member = _scoped_member(account, project_id, workspace_id)
+    try:
+        require_right(member, "analysis.view")
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return account, status, RESULTS_DIR / analysis_id / "forensic_evidence_board.json"
+
+
+@app.get("/api/auth/config", response_model=dict)
+async def access_configuration() -> dict:
+    return {"online_sign_in": bool(os.getenv("DATASCENE_OIDC_BRIDGE_SECRET")), "local_sign_in": bool(os.getenv("DATASCENE_LOCAL_SIGNIN_KEY")), "local_program_session": os.getenv("DATASCENE_DEPLOYMENT_MODE", "local_desktop") == "local_desktop"}
+
+
+@app.post("/api/auth/local/runtime-session", response_model=dict)
+async def local_runtime_session(request: Request, payload: Dict[str, Any] = Body(...)) -> dict:
+    if os.getenv("DATASCENE_DEPLOYMENT_MODE", "local_desktop") != "local_desktop":
+        raise HTTPException(status_code=404, detail="Local program session is unavailable")
+    client_host = str(request.client.host if request.client else "")
+    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(status_code=403, detail="Local program session requires a loopback connection")
+    project_id = str(payload.get("project_id") or "").strip()
+    workspace_id = str(payload.get("workspace_id") or "default").strip()
+    if not project_id:
+        raise HTTPException(status_code=422, detail="project_id is required")
+    account = verified_account({"issuer": "datascene.local-program", "subject": "local-program-owner", "method": "local", "display_name": "Local Datascene analyst"})
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    upsert_account(registry, account)
+    put_membership(registry, {"analyst_id": account["analyst_id"], "project_id": project_id, "workspace_id": workspace_id, "roles": ["project_admin"], "explicit_rights": [], "membership_status": "active", "source": "local_program_session"})
+    append_access_event(registry, event_type="local_program_session_started", actor_analyst_id=account["analyst_id"], project_id=project_id, workspace_id=workspace_id)
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"session_token": issue_session(account, _session_secret()), "account": account, "project_id": project_id, "workspace_id": workspace_id}
+
+
+@app.post("/api/auth/local/sign-in", response_model=dict)
+async def local_sign_in(payload: Dict[str, Any] = Body(...)) -> dict:
+    expected = os.getenv("DATASCENE_LOCAL_SIGNIN_KEY", "")
+    if not expected or not hmac.compare_digest(str(payload.get("access_key") or ""), expected):
+        raise HTTPException(status_code=401, detail="Local sign-in failed")
+    try:
+        account = verified_account({"issuer": "datascene.local", "subject": str(payload.get("username") or ""), "method": "local", "display_name": payload.get("display_name")})
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    upsert_account(registry, account)
+    _apply_configured_bootstrap(registry, account)
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"session_token": issue_session(account, _session_secret()), "account": account}
+
+
+@app.post("/api/auth/online/session", response_model=dict)
+async def online_session(payload: Dict[str, Any] = Body(...), x_datascene_provider_bridge: Optional[str] = Header(default=None)) -> dict:
+    bridge = os.getenv("DATASCENE_OIDC_BRIDGE_SECRET", "")
+    if not bridge or not x_datascene_provider_bridge or not hmac.compare_digest(x_datascene_provider_bridge, bridge):
+        raise HTTPException(status_code=401, detail="Trusted provider bridge verification failed")
+    try:
+        account = verified_account({**payload, "method": "oidc", "provider_signature_verified": True})
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    upsert_account(registry, account)
+    _apply_configured_bootstrap(registry, account)
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"session_token": issue_session(account, _session_secret()), "account": account}
+
+
+@app.get("/api/auth/session", response_model=dict)
+async def current_access_session(authorization: Optional[str] = Header(default=None)) -> dict:
+    return {"account": _signed_in_account(authorization)}
+
+
+@app.get("/api/admin/access/{project_id}", response_model=dict)
+async def get_project_access(project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+    account = _signed_in_account(authorization)
+    member = _scoped_member(account, project_id, workspace_id)
+    try:
+        require_right(member, "members.manage")
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return project_access_view(load_registry(ACCESS_REGISTRY_PATH), project_id, workspace_id)
+
+
+@app.post("/api/admin/access/{project_id}/invitations", response_model=dict)
+async def invite_project_member(project_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account = _signed_in_account(authorization)
+    actor = _scoped_member(account, project_id, workspace_id)
+    try:
+        invitation, token = issue_invitation(actor=actor, email=str(payload.get("email") or ""), project_id=project_id, workspace_id=workspace_id, roles=payload.get("roles") or ["viewer"])
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    registry.setdefault("invitations", []).append(invitation)
+    append_access_event(registry, event_type="member_invited", actor_analyst_id=account["analyst_id"], project_id=project_id, workspace_id=workspace_id, details={"invitation_id": invitation["invitation_id"], "roles": invitation["roles"]})
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"invitation": {k: v for k, v in invitation.items() if k != "token_sha256"}, "invitation_token": token}
+
+
+@app.post("/api/auth/invitations/accept", response_model=dict)
+async def accept_project_invitation(payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    account = _signed_in_account(authorization)
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    invitation = next((row for row in registry.get("invitations", []) if row.get("invitation_id") == payload.get("invitation_id")), None)
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Invitation was not found")
+    try:
+        membership = accept_invitation(invitation, str(payload.get("invitation_token") or ""), account)
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    put_membership(registry, membership)
+    invitation["status"] = "accepted"
+    append_access_event(registry, event_type="invitation_accepted", actor_analyst_id=account["analyst_id"], project_id=membership["project_id"], workspace_id=membership["workspace_id"], details={"invitation_id": invitation["invitation_id"]})
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"membership": membership}
+
+
+@app.patch("/api/admin/access/{project_id}/members/{analyst_id}", response_model=dict)
+async def change_member_governance(project_id: str, analyst_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account = _signed_in_account(authorization)
+    actor = _scoped_member(account, project_id, workspace_id)
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    member = project_membership(registry, analyst_id, project_id, workspace_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="Project member was not found")
+    try:
+        updated = update_member_governance(actor=actor, member=member, roles=payload.get("roles") or [], explicit_rights=payload.get("explicit_rights") or [])
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    put_membership(registry, updated)
+    append_access_event(registry, event_type="member_governance_changed", actor_analyst_id=account["analyst_id"], project_id=project_id, workspace_id=workspace_id, details={"subject_analyst_id": analyst_id, "roles": updated["roles"]})
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"membership": updated}
+
+
+@app.post("/api/admin/access/{project_id}/blind-reviews", response_model=dict)
+async def start_blind_review(project_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account = _signed_in_account(authorization)
+    actor = _scoped_member(account, project_id, workspace_id)
+    blind_secret = os.getenv("DATASCENE_BLIND_REVIEW_SECRET", "")
+    try:
+        review = create_blind_review(project_id=project_id, workspace_id=workspace_id, review_id=str(payload.get("review_id") or uuid.uuid4()), actor=actor, participant_analyst_ids=payload.get("participant_analyst_ids") or [], secret=blind_secret)
+    except BlindReviewError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    registry.setdefault("blind_reviews", []).append(review)
+    append_access_event(registry, event_type="blind_review_started", actor_analyst_id=account["analyst_id"], project_id=project_id, workspace_id=workspace_id, details={"review_id": review["review_id"]})
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"review": {**review, "aliases": list(review["aliases"].values())}}
+
+
+@app.post("/api/admin/access/{project_id}/blind-reviews/{review_id}/project", response_model=dict)
+async def project_blinded_evidence(project_id: str, review_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account = _signed_in_account(authorization)
+    _scoped_member(account, project_id, workspace_id)
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    review = next((row for row in registry.get("blind_reviews", []) if row.get("review_id") == review_id and row.get("project_id") == project_id and row.get("workspace_id") == workspace_id), None)
+    if not review or review.get("status") != "blinded":
+        raise HTTPException(status_code=404, detail="Active blinded review was not found in this project boundary")
+    return {"evidence": [blinded_evidence_view(row, review) for row in payload.get("evidence") or []]}
+
+
+@app.post("/api/admin/access/{project_id}/blind-reviews/{review_id}/unblind", response_model=dict)
+async def end_blind_review(project_id: str, review_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account = _signed_in_account(authorization)
+    actor = _scoped_member(account, project_id, workspace_id)
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    review = next((row for row in registry.get("blind_reviews", []) if row.get("review_id") == review_id and row.get("project_id") == project_id and row.get("workspace_id") == workspace_id), None)
+    if not review:
+        raise HTTPException(status_code=404, detail="Blinded review was not found in this project boundary")
+    try:
+        updated = unblind_review(review, actor=actor, reason=str(payload.get("reason") or ""), recorded_at=int(time.time()))
+    except BlindReviewError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    review.update(updated)
+    append_access_event(registry, event_type="blind_review_unblinded", actor_analyst_id=account["analyst_id"], project_id=project_id, workspace_id=workspace_id, details={"review_id": review_id, "reason": payload.get("reason")})
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return {"review": review}
+
+
+@app.get("/api/ontologies", response_model=dict)
+async def get_ontology_packs(include_concepts: bool = False) -> dict:
+    """Return governed ontology packages, independently of workflow vocabularies."""
+    try:
+        registry = load_ontology_registry()
+    except (OSError, ValueError, OntologyError) as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {
+        "status": "ok",
+        "ontology_packs": public_ontology_registry(registry)["ontology_packs"]
+        if include_concepts
+        else list_ontology_packs(registry),
+    }
+
+
+@app.post("/api/ontologies/resolve", response_model=dict)
+async def resolve_ontology_concept(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Resolve a versioned concept and return its hierarchy and inference contract."""
+    try:
+        concept = resolve_concept(
+            load_ontology_registry(),
+            str(payload.get("pack_id") or ""),
+            str(payload.get("concept_id") or ""),
+            version=payload.get("pack_version"),
+            follow_replacement=bool(payload.get("follow_replacement", True)),
+        )
+    except (OSError, ValueError, OntologyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "resolved", "concept": concept}
+
+
+@app.post("/api/ontologies/evaluate-application", response_model=dict)
+async def evaluate_ontology_application(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Evaluate epistemic ceiling and evidence-anchor prerequisites without writing truth."""
+    try:
+        concept = resolve_concept(
+            load_ontology_registry(),
+            str(payload.get("pack_id") or ""),
+            str(payload.get("concept_id") or ""),
+            version=payload.get("pack_version"),
+        )
+        evaluation = validate_concept_application(
+            concept,
+            epistemic_status=str(payload.get("epistemic_status") or ""),
+            anchor_kinds=payload.get("anchor_kinds") or [],
+        )
+    except (OSError, ValueError, OntologyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "evaluated", "concept": concept, "evaluation": evaluation}
+
+
+@app.get("/api/forensic-board/{analysis_id}", response_model=dict)
+async def get_forensic_evidence_board(analysis_id: str, project_id: str, workspace_id: str = "default", blind_review_id: Optional[str] = None, authorization: Optional[str] = Header(default=None)) -> dict:
+    _, _, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    try:
+        board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        if blind_review_id:
+            registry = load_registry(ACCESS_REGISTRY_PATH)
+            review = next((row for row in registry.get("blind_reviews", []) if row.get("review_id") == blind_review_id and row.get("project_id") == project_id and row.get("workspace_id") == workspace_id and row.get("status") == "blinded"), None)
+            if not review:
+                raise HTTPException(status_code=404, detail="Active blinded review was not found in this project boundary")
+            board = {**board, "evidence": [blinded_evidence_view(row, review) for row in board.get("evidence", [])], "claims": [blinded_evidence_view(row, review) for row in board.get("claims", [])], "blind_review": {"review_id": blind_review_id, "status": "blinded"}}
+        return board
+    except EvidenceBoardError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/forensic-board/{analysis_id}/master-schema-candidates", response_model=dict)
+async def get_forensic_master_schema_candidates(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+    _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    master = status.get("vaa1_annotation_master_schema") or {}
+    if not isinstance(master, dict):
+        raise HTTPException(status_code=409, detail="Master Schema is unavailable for this analysis")
+    source_id = str((master.get("linkage") or {}).get("analysis_id") or analysis_id)
+    corrections = status.get("annotation_corrections") if isinstance(status.get("annotation_corrections"), dict) else {}
+    coordinate_rows = corrections.get("manual_visual_annotations") if isinstance(corrections.get("manual_visual_annotations"), list) else []
+    source_version_id = "sha256:" + hashlib.sha256(json.dumps({"master_schema": master, "manual_visual_annotations": coordinate_rows}, sort_keys=True, default=str).encode()).hexdigest()
+    candidates = master_schema_candidates(master, source_id=source_id, source_version_id=source_version_id, coordinate_rows=coordinate_rows)
+    candidates.extend(character_occurrence_candidates(coordinate_rows, source_id=source_id, source_version_id=source_version_id))
+    board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+    admitted = {row.get("id"): row for row in board.get("evidence", [])}
+    candidates = [{**row, **({"visual_coordinates": admitted[row["id"]].get("visual_coordinates"), "coordinate_provenance": admitted[row["id"]].get("coordinate_provenance"), "eligibility": "admitted"} if row["id"] in admitted else {})} for row in candidates]
+    return {"analysis_id": analysis_id, "project_id": project_id, "workspace_id": workspace_id, "source_version_id": source_version_id, "candidates": candidates, "summary": {"total": len(candidates), "eligible": sum(row.get("eligibility") == "eligible_for_review" for row in candidates), "admitted": sum(row.get("eligibility") == "admitted" for row in candidates), "missing_visual_coordinates": sum(row.get("eligibility") == "missing_visual_coordinates" for row in candidates)}}
+
+
+@app.get("/api/forensic-board/{analysis_id}/lenses/media", response_model=dict)
+async def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+    _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    try:
+        # Reconcile and durably surface all source metadata before any lens
+        # consumes it. This applies the web-harvest save contract uniformly to
+        # legacy, imported and newly analysed media.
+        write_source_media_metadata_files(status, refresh_master_schema=False)
+        board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        master = status.get("vaa1_annotation_master_schema") or {}
+        result_dir = RESULTS_DIR / analysis_id
+        persisted_corrections = read_json_any_artifact(result_dir / "annotation_corrections.json") or {}
+        corrections = persisted_corrections if isinstance(persisted_corrections, dict) else status.get("annotation_corrections") if isinstance(status.get("annotation_corrections"), dict) else {}
+        coordinate_rows = corrections.get("manual_visual_annotations") if isinstance(corrections.get("manual_visual_annotations"), list) else []
+        candidates = []
+        if isinstance(master, dict):
+            source_id = str((master.get("linkage") or {}).get("analysis_id") or analysis_id)
+            source_version_id = "sha256:" + hashlib.sha256(json.dumps({"master_schema": master, "manual_visual_annotations": coordinate_rows}, sort_keys=True, default=str).encode()).hexdigest()
+            candidates = master_schema_candidates(master, source_id=source_id, source_version_id=source_version_id, coordinate_rows=coordinate_rows)
+            candidates.extend(character_occurrence_candidates(coordinate_rows, source_id=source_id, source_version_id=source_version_id))
+            admitted = {row.get("id"): row for row in board.get("evidence", [])}
+            candidates = [{**row, **({"eligibility": "admitted"} if row.get("id") in admitted else {})} for row in candidates]
+        result_dir = RESULTS_DIR / analysis_id
+        artifacts = {
+            key: artifact_payload_from_status_any(status, key, f"{key}_json") or read_json_any_artifact(result_dir / f"{key}.json") or {}
+            for key in ("source_media_metadata", "spatial_tone_scan", "adaptive_visual_scan", "shot_boundaries", "audio_analysis_parity", "mise_en_scene_scene_cards")
+        }
+        # Upgrade legacy tone artifacts in place when the governed quality fields
+        # are absent. The Media lens consumes the canonical producer artifact; it
+        # does not create a private or duplicate evidence store.
+        tone_summary = artifacts["spatial_tone_scan"].get("summary") if isinstance(artifacts["spatial_tone_scan"], dict) else {}
+        if not isinstance(tone_summary, dict) or tone_summary.get("mean_laplacian_variance") is None:
+            source_video = Path(str(status.get("source_video_path") or status.get("file_path") or ""))
+            if source_video.is_file():
+                tone_path = result_dir / "spatial_tone_scan.json"
+                measured_tone = measure_spatial_tone(source_video, analysis_id=analysis_id, output_path=tone_path)
+                artifacts["spatial_tone_scan"] = measured_tone
+                status.setdefault("output_files", {})["spatial_tone_scan"] = str(tone_path)
+                status.setdefault("results", {}).setdefault("visual_analysis", {})["spatial_tone_scan"] = measured_tone
+                status.setdefault("summary", {})["spatial_tone_scan"] = measured_tone
+        output_files = status.get("output_files") if isinstance(status.get("output_files"), dict) else {}
+        audio_source = Path(str(output_files.get("audio") or ""))
+        audio_quality_path = result_dir / "media_audio_quality.json"
+        audio_quality = read_json_any_artifact(audio_quality_path) or {}
+        if not audio_quality and audio_source.is_file():
+            audio_quality = measure_media_audio_quality(audio_source, analysis_id=analysis_id, output_path=audio_quality_path)
+        if audio_quality:
+            status.setdefault("output_files", {})["media_audio_quality"] = str(audio_quality_path)
+        artifacts["media_audio_quality"] = audio_quality
+        artifacts["active_speaker_synchrony"] = (
+            artifact_payload_from_status_any(status, "active_speaker_synchrony", "active_speaker_synchrony_json")
+            or read_json_any_artifact(result_dir / "active_speaker_synchrony.json")
+            or {}
+        )
+        visual_results = ((status.get("results") or {}).get("visual_analysis") or {}) if isinstance(status.get("results"), dict) else {}
+        status_summary = status.get("summary") if isinstance(status.get("summary"), dict) else {}
+        artifacts["cinematic_clues"] = (
+            visual_results.get("cinematic_clues")
+            if isinstance(visual_results.get("cinematic_clues"), dict)
+            else status_summary.get("cinematic_clues")
+            if isinstance(status_summary.get("cinematic_clues"), dict)
+            else artifact_payload_from_status_any(status, "cinematic_clues", "cinematic_clues_json") or {}
+        )
+        raw_visual_objects = visual_results.get("yolo_results")
+        if not isinstance(raw_visual_objects, list) or not raw_visual_objects:
+            raw_visual_objects = visual_results.get("tracked_objects")
+        artifacts["visual_objects"] = raw_visual_objects if isinstance(raw_visual_objects, list) else []
+        artifacts["ocr_results"] = visual_results.get("ocr_results") if isinstance(visual_results.get("ocr_results"), list) else []
+        artifacts["expression_results"] = visual_results.get("expression_results") if isinstance(visual_results.get("expression_results"), list) else []
+        audio_results = ((status.get("results") or {}).get("audio_analysis") or {}) if isinstance(status.get("results"), dict) else {}
+        artifacts["audio_event_intervals"] = (
+            audio_results.get("audio_event_intervals")
+            if isinstance(audio_results.get("audio_event_intervals"), dict)
+            else read_json_any_artifact(TRANSCRIPTS_DIR / f"{analysis_id}_audio_event_intervals.json") or {}
+        )
+        projection = project_forensic_lens(
+            board,
+            lens="media",
+            project_id=project_id,
+            workspace_id=workspace_id,
+            analysis_id=analysis_id,
+            candidates=candidates,
+            artifacts=artifacts,
+        )
+
+        # Persist the exact scientific profile shown by the lens. Producer
+        # artifacts remain canonical; this is a bounded, reproducible consumer
+        # projection and restart receipt, not a second detection store.
+        media_profile_path = result_dir / "media_profile.json"
+        media_profile = projection.get("profile", {}).get("media", {})
+        profile_receipt = {
+            "schema": "datascene.media_profile_artifact.v1",
+            "analysis_id": analysis_id,
+            "project_id": project_id,
+            "workspace_id": workspace_id,
+            "source_version_id": source_version_id if isinstance(master, dict) else None,
+            "generated_at": utc_now_iso(),
+            "projection_schema": projection.get("schema"),
+            "profile_sha256": hashlib.sha256(
+                json.dumps(media_profile, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+            ).hexdigest(),
+            "profile": media_profile,
+        }
+        atomic_write_json(media_profile_path, profile_receipt)
+        status.setdefault("output_files", {})["media_profile"] = str(media_profile_path)
+        status.setdefault("results", {}).setdefault("forensic_analysis", {})["media_profile"] = {
+            "schema": profile_receipt["schema"],
+            "path": str(media_profile_path),
+            "profile_sha256": profile_receipt["profile_sha256"],
+            "generated_at": profile_receipt["generated_at"],
+            "source_version_id": profile_receipt["source_version_id"],
+        }
+        persist_analysis_record_for_status(status)
+        projection["profile_artifact"] = status["results"]["forensic_analysis"]["media_profile"]
+        return projection
+    except (EvidenceBoardError, ForensicLensError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/forensic-board/{analysis_id}/lenses/communication", response_model=dict)
+async def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+    _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    try:
+        board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        master = status.get("vaa1_annotation_master_schema") or {}
+        result_dir = RESULTS_DIR / analysis_id
+        persisted_corrections = read_json_any_artifact(result_dir / "annotation_corrections.json") or {}
+        corrections = persisted_corrections if isinstance(persisted_corrections, dict) else status.get("annotation_corrections") if isinstance(status.get("annotation_corrections"), dict) else {}
+        coordinate_rows = corrections.get("manual_visual_annotations") if isinstance(corrections.get("manual_visual_annotations"), list) else []
+        candidates = []
+        source_version_id = None
+        if isinstance(master, dict):
+            source_id = str((master.get("linkage") or {}).get("analysis_id") or analysis_id)
+            source_version_id = "sha256:" + hashlib.sha256(json.dumps({"master_schema": master, "manual_visual_annotations": coordinate_rows}, sort_keys=True, default=str).encode()).hexdigest()
+            candidates = master_schema_candidates(master, source_id=source_id, source_version_id=source_version_id, coordinate_rows=coordinate_rows)
+            candidates.extend(character_occurrence_candidates(coordinate_rows, source_id=source_id, source_version_id=source_version_id))
+        results = status.get("results") if isinstance(status.get("results"), dict) else {}
+        audio_results = results.get("audio_analysis") if isinstance(results.get("audio_analysis"), dict) else {}
+        visual_results = results.get("visual_analysis") if isinstance(results.get("visual_analysis"), dict) else {}
+        artifacts = {
+            "transcript": audio_results.get("transcript") if isinstance(audio_results.get("transcript"), dict) else artifact_payload_from_status_any(status, "transcript") or {},
+            "source_media_metadata": status.get("source_media_metadata") if isinstance(status.get("source_media_metadata"), dict) else artifact_payload_from_status_any(status, "source_media_metadata") or {},
+            "annotation_corrections": corrections,
+            "master_schema": master if isinstance(master, dict) else {},
+            "canonical_decision_ledger": status.get("canonical_decision_ledger") if isinstance(status.get("canonical_decision_ledger"), dict) else read_json_any_artifact(result_dir / "decision_ledger.json") or {},
+            "audio_prosody": audio_results.get("audio_prosody") if isinstance(audio_results.get("audio_prosody"), dict) else artifact_payload_from_status_any(status, "audio_prosody") or {},
+            "ocr_results": visual_results.get("ocr_results") if isinstance(visual_results.get("ocr_results"), list) else [],
+            "dependency_sfl_stage1": artifact_payload_from_status_any(status, "dependency_sfl_stage1") or read_json_any_artifact(result_dir / "dependency_sfl_stage1.json") or {},
+            "multimodal_meaning_stage1": artifact_payload_from_status_any(status, "multimodal_meaning_stage1") or read_json_any_artifact(result_dir / "multimodal_meaning_stage1.json") or {},
+            "narrative_lens_reading": artifact_payload_from_status_any(status, "narrative_lens_reading") or read_json_any_artifact(result_dir / "narrative_lens_reading.json") or {},
+            "datascene_meaning_network": artifact_payload_from_status_any(status, "datascene_meaning_network") or read_json_any_artifact(result_dir / "datascene_meaning_network.json") or {},
+            "active_speaker_synchrony": artifact_payload_from_status_any(status, "active_speaker_synchrony") or read_json_any_artifact(result_dir / "active_speaker_synchrony.json") or {},
+            "mise_en_scene_scene_cards": artifact_payload_from_status_any(status, "mise_en_scene_scene_cards") or read_json_any_artifact(result_dir / "mise_en_scene_scene_card_report.json") or {},
+        }
+        profile_source_version_id = "sha256:" + hashlib.sha256(json.dumps({
+            "analysis_id": analysis_id,
+            "master_schema": artifacts["master_schema"],
+            "source_media_metadata": artifacts["source_media_metadata"],
+            "annotation_corrections": artifacts["annotation_corrections"],
+            "dependency_sfl_stage1": artifacts["dependency_sfl_stage1"],
+            "narrative_lens_reading": artifacts["narrative_lens_reading"],
+            "multimodal_meaning_stage1": artifacts["multimodal_meaning_stage1"],
+            "active_speaker_synchrony": artifacts["active_speaker_synchrony"],
+            "mise_en_scene_scene_cards": artifacts["mise_en_scene_scene_cards"],
+        }, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
+        projection = project_forensic_lens(board, lens="communication", project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id, candidates=candidates, artifacts=artifacts)
+        profile = projection.get("profile", {}).get("communication", {})
+        profile_path = result_dir / "communicational_profile.json"
+        receipt = {
+            "schema": "datascene.communicational_profile_artifact.v1",
+            "analysis_id": analysis_id,
+            "project_id": project_id,
+            "workspace_id": workspace_id,
+            "source_version_id": profile_source_version_id,
+            "generated_at": utc_now_iso(),
+            "projection_schema": projection.get("schema"),
+            "profile_sha256": hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest(),
+            "profile": profile,
+        }
+        atomic_write_json(profile_path, receipt)
+        status.setdefault("output_files", {})["communicational_profile"] = str(profile_path)
+        status.setdefault("results", {}).setdefault("forensic_analysis", {})["communicational_profile"] = {
+            "schema": receipt["schema"], "path": str(profile_path), "profile_sha256": receipt["profile_sha256"],
+            "generated_at": receipt["generated_at"], "source_version_id": profile_source_version_id,
+        }
+        persist_analysis_record_for_status(status)
+        projection["profile_artifact"] = status["results"]["forensic_analysis"]["communicational_profile"]
+        return projection
+    except (EvidenceBoardError, ForensicLensError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/forensic-board/{analysis_id}/evidence", response_model=dict)
+async def admit_forensic_evidence(analysis_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    project_id = str(payload.get("project_id") or "")
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account, _, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+    try:
+        row = add_forensic_evidence(board, payload.get("evidence") or {}, analyst_id=account["analyst_id"])
+        save_forensic_board(path, board)
+    except EvidenceBoardError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"evidence": row, "board_revision": int(board.get("revision") or 0) + 1}
+
+
+@app.post("/api/forensic-board/{analysis_id}/claims", response_model=dict)
+async def create_forensic_board_claim(analysis_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    project_id = str(payload.get("project_id") or "")
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account, _, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    member = _scoped_member(account, project_id, workspace_id)
+    try:
+        require_right(member, "claim.create")
+        board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        claim_payload = dict(payload.get("claim") or {})
+        perspective_profile = claim_payload.get("perspective_profile")
+        if isinstance(perspective_profile, dict):
+            claim_payload["perspective_profile"] = {dimension: {**assignment, "authority": assignment.get("authority") or "analyst_assignment", "analyst_id": account["analyst_id"]} for dimension, assignment in perspective_profile.items() if isinstance(assignment, dict)}
+        claim = add_forensic_claim(board, claim_payload, analyst_id=account["analyst_id"])
+        save_forensic_board(path, board)
+    except (AccessGovernanceError, EvidenceBoardError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"claim": claim, "board_revision": int(board.get("revision") or 0) + 1}
+
+
+@app.post("/api/forensic-board/{analysis_id}/claims/{claim_id}/decisions", response_model=dict)
+async def decide_forensic_board_claim(analysis_id: str, claim_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    project_id = str(payload.get("project_id") or "")
+    workspace_id = str(payload.get("workspace_id") or "default")
+    account, _, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    member = _scoped_member(account, project_id, workspace_id)
+    try:
+        require_right(member, "decision.confirm")
+        board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        decision = decide_forensic_claim(board, claim_id, decision=str(payload.get("decision") or ""), reason=str(payload.get("reason") or ""), analyst_id=account["analyst_id"])
+        save_forensic_board(path, board)
+    except (AccessGovernanceError, EvidenceBoardError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"decision": decision, "board_revision": int(board.get("revision") or 0) + 1}
 
 
 @app.post("/api/source-media/{analysis_id}/policy/evaluate", response_model=dict)
@@ -16640,6 +17655,148 @@ async def complete_analysis_edition(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {**receipt, "hermeneutic_context_ticket": context_ticket}
+
+
+@app.post("/api/projects/{project_id}/exploratory-clusters/video-comparison", response_model=dict)
+async def compare_project_video_clusters(
+    project_id: str,
+    payload: dict = Body(default={}),
+    context_analysis_id: Optional[str] = None,
+) -> dict:
+    """Compare governed cluster accounts without inferring cross-video equivalence."""
+    analysis_ids = [str(value) for value in payload.get("analysis_ids", []) if str(value)]
+    if not analysis_ids:
+        raise HTTPException(status_code=422, detail="Explicit analysis_ids are required")
+    context_id = str(context_analysis_id or payload.get("context_analysis_id") or analysis_ids[0])
+    context_status = get_analysis_entry(context_id)
+    if context_status is None:
+        raise HTTPException(status_code=404, detail="Context analysis not found")
+    context_ticket = require_hermeneutic_context(
+        analysis_id=context_id,
+        status=context_status,
+        project_id=project_id,
+        context_analysis_id=context_id,
+        entry_path="exploratory_clusters.video_comparison",
+        active_lens="exploratory_cluster_comparison",
+    )
+    records = collect_saved_analysis_records()
+    try:
+        comparison = build_video_cluster_comparison(
+            records.values(), project_id=project_id, analysis_ids=analysis_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    comparison["hermeneutic_context_ticket"] = context_ticket
+    output_dir = RESULTS_DIR / "project_cluster_comparisons" / hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:20]
+    output_path = output_dir / f"{comparison['comparison_id']}.json"
+    atomic_write_json(output_path, comparison)
+    comparison["saved_definition_path"] = str(output_path)
+    return make_json_safe(comparison)
+
+
+def _cluster_corpus_edition_dir(project_id: str) -> Path:
+    return RESULTS_DIR / "project_cluster_corpus_editions" / hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:20]
+
+
+@app.get("/api/projects/{project_id}/exploratory-clusters/corpus-editions", response_model=dict)
+async def list_cluster_corpus_editions(project_id: str) -> dict:
+    editions = []
+    current_records = list(collect_saved_analysis_records().values())
+    for path in sorted(_cluster_corpus_edition_dir(project_id).glob("*.json")):
+        try:
+            value, _recovery = load_recoverable_json(path)
+            if isinstance(value, dict) and value.get("project_id") == project_id:
+                value["freshness"] = assess_cluster_corpus_edition_freshness(value, current_records)
+                editions.append(value)
+        except Exception:
+            continue
+    return {"schema": "vaa1.exploratory_cluster_corpus_edition_catalogue.v1", "project_id": project_id, "editions": editions}
+
+
+@app.post("/api/projects/{project_id}/exploratory-clusters/corpus-editions", response_model=dict)
+async def create_cluster_corpus_edition(project_id: str, payload: dict = Body(default={})) -> dict:
+    analysis_ids = [str(value) for value in payload.get("analysis_ids", []) if str(value)]
+    if not analysis_ids:
+        raise HTTPException(status_code=422, detail="Explicit analysis_ids are required")
+    context_id = str(payload.get("context_analysis_id") or analysis_ids[0])
+    context_status = get_analysis_entry(context_id)
+    if context_status is None:
+        raise HTTPException(status_code=404, detail="Context analysis not found")
+    ticket = require_hermeneutic_context(analysis_id=context_id, status=context_status, project_id=project_id, context_analysis_id=context_id, entry_path="exploratory_clusters.corpus_edition", active_lens="exploratory_cluster_corpus_comparison")
+    try:
+        edition = build_cluster_corpus_edition(collect_saved_analysis_records().values(), project_id=project_id, analysis_ids=analysis_ids, title=str(payload.get("title") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    edition["hermeneutic_context_ticket"] = ticket
+    path = _cluster_corpus_edition_dir(project_id) / f"{edition['edition_id']}.json"
+    atomic_write_json(path, edition)
+    edition["saved_edition_path"] = str(path)
+    return make_json_safe(edition)
+
+
+@app.post("/api/projects/{project_id}/exploratory-clusters/corpus-comparison", response_model=dict)
+async def compare_cluster_corpus_editions(project_id: str, payload: dict = Body(default={})) -> dict:
+    edition_ids = [str(value) for value in payload.get("edition_ids", []) if str(value)]
+    catalogue = await list_cluster_corpus_editions(project_id)
+    try:
+        comparison = build_corpus_cluster_comparison(catalogue["editions"], project_id=project_id, edition_ids=edition_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    path = RESULTS_DIR / "project_cluster_corpus_comparisons" / hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:20] / f"{comparison['comparison_id']}.json"
+    atomic_write_json(path, comparison)
+    comparison["saved_definition_path"] = str(path)
+    return make_json_safe(comparison)
+
+
+@app.post("/api/projects/{project_id}/exploratory-clusters/corpus-comparison/export", response_model=dict)
+async def export_cluster_corpus_comparison(project_id: str, payload: dict = Body(default={})) -> dict:
+    comparison_id = str(payload.get("comparison_id") or "")
+    if not comparison_id or not re.fullmatch(r"[a-f0-9]{20}", comparison_id):
+        raise HTTPException(status_code=422, detail="A valid comparison_id is required")
+    project_hash = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:20]
+    path = RESULTS_DIR / "project_cluster_corpus_comparisons" / project_hash / f"{comparison_id}.json"
+    try:
+        comparison, _recovery = load_recoverable_json(path)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Saved corpus comparison not found") from exc
+    catalogue = await list_cluster_corpus_editions(project_id)
+    try:
+        return make_json_safe(build_portable_corpus_comparison_bundle(comparison, catalogue["editions"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/exploratory-clusters/corpus-comparison/import", response_model=dict)
+async def import_cluster_corpus_comparison(project_id: str, payload: dict = Body(default={})) -> dict:
+    bundle = payload.get("bundle") if isinstance(payload.get("bundle"), dict) else payload
+    try:
+        receipt = validate_portable_corpus_comparison_bundle(bundle, expected_project_id=project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    project_hash = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:20]
+    for edition in bundle["editions"]:
+        destination = _cluster_corpus_edition_dir(project_id) / f"{edition['edition_id']}.json"
+        if destination.exists():
+            existing, _recovery = load_recoverable_json(destination)
+            existing_core = {key: value for key, value in existing.items() if key not in {"saved_edition_path", "freshness"}}
+            if existing_core != edition:
+                raise HTTPException(status_code=409, detail=f"Edition ID conflict: {edition['edition_id']}")
+        else:
+            atomic_write_json(destination, edition)
+    comparison = bundle["comparison"]
+    comparison_path = RESULTS_DIR / "project_cluster_corpus_comparisons" / project_hash / f"{comparison['comparison_id']}.json"
+    if comparison_path.exists():
+        existing, _recovery = load_recoverable_json(comparison_path)
+        existing_core = {key: value for key, value in existing.items() if key != "saved_definition_path"}
+        if existing_core != comparison:
+            raise HTTPException(status_code=409, detail="Comparison ID conflict")
+    else:
+        atomic_write_json(comparison_path, comparison)
+    receipt_path = RESULTS_DIR / "project_cluster_corpus_imports" / project_hash / f"{comparison['comparison_id']}.json"
+    durable_receipt = {key: value for key, value in receipt.items() if key != "bundle"}
+    durable_receipt["imported_at"] = datetime.now(timezone.utc).isoformat()
+    atomic_write_json(receipt_path, durable_receipt)
+    return make_json_safe({**durable_receipt, "saved_receipt_path": str(receipt_path)})
 
 
 # Data Book publication endpoints

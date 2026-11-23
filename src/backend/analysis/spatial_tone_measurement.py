@@ -77,6 +77,23 @@ def _region_measurement(region: np.ndarray) -> Dict[str, Any]:
     brightness = float(gray.mean())
     contrast = float(gray.std())
     saturation = float(mean_hsv[1])
+    # These are descriptive signal measurements, not automatic defect labels.
+    # Keeping them beside the established tone samples preserves source time and
+    # prevents the Media lens from maintaining a parallel frame sampler.
+    laplacian_variance = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    residual = cv2.absdiff(gray, cv2.GaussianBlur(gray, (5, 5), 0))
+    residual_noise_mad = float(np.mean(residual))
+    shadow_clipping_fraction = float(np.mean(gray <= 5))
+    highlight_clipping_fraction = float(np.mean(gray >= 250))
+
+    # JPEG-style 8-pixel boundary energy is a compression/blocking proxy only.
+    vertical_boundary = np.abs(np.diff(gray.astype(np.float32), axis=1))[:, 7::8]
+    horizontal_boundary = np.abs(np.diff(gray.astype(np.float32), axis=0))[7::8, :]
+    boundary_energy = float(np.mean(np.concatenate((vertical_boundary.ravel(), horizontal_boundary.ravel())))) if vertical_boundary.size and horizontal_boundary.size else 0.0
+    interior_vertical = np.abs(np.diff(gray.astype(np.float32), axis=1))[:, 3::8]
+    interior_horizontal = np.abs(np.diff(gray.astype(np.float32), axis=0))[3::8, :]
+    interior_energy = float(np.mean(np.concatenate((interior_vertical.ravel(), interior_horizontal.ravel())))) if interior_vertical.size and interior_horizontal.size else 0.0
+    block_boundary_ratio = boundary_energy / max(interior_energy, 1e-6)
     return {
         "dominant_tone": _tone_family(mean_bgr),
         "mean_bgr": {
@@ -91,6 +108,11 @@ def _region_measurement(region: np.ndarray) -> Dict[str, Any]:
         "saturation": round(saturation, 3),
         "saturation_band": _band(saturation, 40, 110, ("low", "moderate", "high")),
         "luminance_entropy": round(_entropy(gray), 6),
+        "laplacian_variance": round(laplacian_variance, 6),
+        "residual_noise_mad": round(residual_noise_mad, 6),
+        "shadow_clipping_fraction": round(shadow_clipping_fraction, 8),
+        "highlight_clipping_fraction": round(highlight_clipping_fraction, 8),
+        "block_boundary_ratio": round(block_boundary_ratio, 6),
     }
 
 
@@ -196,6 +218,11 @@ def measure_spatial_tone(
             "mean_contrast": mean_of("contrast"),
             "mean_saturation": mean_of("saturation"),
             "mean_luminance_entropy": mean_of("luminance_entropy"),
+            "mean_laplacian_variance": mean_of("laplacian_variance"),
+            "mean_residual_noise_mad": mean_of("residual_noise_mad"),
+            "mean_shadow_clipping_fraction": mean_of("shadow_clipping_fraction"),
+            "mean_highlight_clipping_fraction": mean_of("highlight_clipping_fraction"),
+            "mean_block_boundary_ratio": mean_of("block_boundary_ratio"),
             "dominant_tone_distribution": tone_distribution,
         },
         "governance": {
@@ -203,6 +230,8 @@ def measure_spatial_tone(
             "semantic_color_meaning_requires_review": True,
             "no_zero_fill_for_missing_samples": True,
             "source_timed": True,
+            "quality_metrics_are_descriptive_not_defect_verdicts": True,
+            "block_boundary_ratio_is_a_compression_proxy_not_recompression_proof": True,
         },
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }

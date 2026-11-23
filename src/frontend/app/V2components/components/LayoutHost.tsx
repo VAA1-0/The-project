@@ -23,6 +23,7 @@ import POSMatrixPanel from "./panels/POSMatrixPanel";
 import QuantitativeAnalysisPanel from "./panels/QuantitativeAnalysisPanel";
 import QuantMatrixPanel from "./panels/QuantMatrixPanel";
 import SourceMediaMetadataPanel from "./panels/SourceMediaMetadataPanel";
+import WebSourcesPanel from "./panels/WebSourcesPanel";
 import TimeBankPanel from "./panels/TimeBankPanel";
 import MeaningPlotPanel from "./panels/MeaningPlotPanel";
 import SceneCardPanel from "./panels/SceneCardPanel";
@@ -31,6 +32,8 @@ import MasterSchemaPanel from "./panels/MasterSchemaPanel";
 import DataMaturationPanel from "./panels/DataMaturationPanel";
 import StatsKitPanel from "./panels/StatsKitPanel";
 import AdminObservabilityPanel from "./panels/AdminObservabilityPanel";
+import AdminAccessPanel from "./panels/AdminAccessPanel";
+import ForensicEvidenceBoardPanel from "./panels/ForensicEvidenceBoardPanel";
 import TracebackDrawerPanel from "./panels/TracebackDrawerPanel";
 import AudioPanel from "./panels/AudioPanel";
 import { MenuBar } from "./MenuBar";
@@ -65,6 +68,8 @@ const RIGHT_STACK_ANCHOR_TYPES = [
   "AnalysisReport",
   "TracebackDrawer",
   "AdminObservability",
+  "AdminAccess",
+  "ForensicEvidenceBoard",
   "StatsKit",
   "MasterSchema",
   "DataMaturation",
@@ -78,6 +83,7 @@ const RIGHT_STACK_ANCHOR_TYPES = [
   "OBJDetection",
   "Audio",
   "SourceMediaMetadata",
+  "WebSources",
   "TimeBank",
   "MeaningNetwork",
   "MeaningPlot",
@@ -596,6 +602,7 @@ export default function LayoutHost({
     POSMatrix: "POS matrix",
     QuantMatrix: "Quant matrix",
     SourceMediaMetadata: "Source Media",
+    WebSources: "Web Sources",
     TimeBank: "Time Bank",
     MeaningNetwork: "Meaning Network",
     MeaningPlot: "Meaning / Plot",
@@ -605,6 +612,8 @@ export default function LayoutHost({
     DataMaturation: "Maturation",
     StatsKit: "StatsKit",
     AdminObservability: "Admin / Observability",
+    AdminAccess: "Admin / Access",
+    ForensicEvidenceBoard: "Forensic Evidence Board",
     TracebackDrawer: "Traceback",
     ...Object.fromEntries(
       MANUAL_LEAF_PANEL_CONFIGS.map((item) => [item.componentType, item.title]),
@@ -936,6 +945,18 @@ export default function LayoutHost({
     );
 
     layout.registerComponentFactoryFunction(
+      "WebSources",
+      (container, state: JsonValue | undefined) => {
+        new ReactComponentWrapper(
+          container,
+          WebSourcesPanel,
+          (state as Record<string, unknown>) || {},
+          ContextWrapper,
+        );
+      },
+    );
+
+    layout.registerComponentFactoryFunction(
       "TimeBank",
       (container, state: JsonValue | undefined) => {
         new ReactComponentWrapper(
@@ -1045,6 +1066,20 @@ export default function LayoutHost({
           (state as Record<string, unknown>) || {},
           ContextWrapper,
         );
+      },
+    );
+
+    layout.registerComponentFactoryFunction(
+      "AdminAccess",
+      (container, state: JsonValue | undefined) => {
+        new ReactComponentWrapper(container, AdminAccessPanel, (state as Record<string, unknown>) || {}, ContextWrapper);
+      },
+    );
+
+    layout.registerComponentFactoryFunction(
+      "ForensicEvidenceBoard",
+      (container, state: JsonValue | undefined) => {
+        new ReactComponentWrapper(container, ForensicEvidenceBoardPanel, (state as Record<string, unknown>) || {}, ContextWrapper);
       },
     );
 

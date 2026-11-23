@@ -4,6 +4,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 expression_detector = types.ModuleType("src.backend.analysis.expression_detector")
 expression_detector.ExpressionDetectorDeepFace = type(
@@ -35,10 +36,44 @@ from api_server import (
     dedupe_web_metadata_sources,
     extract_embedded_media_metadata,
     parse_web_metadata_html,
+    write_source_media_metadata_files,
 )
 
 
 class SourceMediaMetadataContractTest(unittest.TestCase):
+    def test_web_harvest_is_recovered_from_durable_ledger_before_metadata_rebuild(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            results_dir = Path(temp_dir)
+            analysis_id = "analysis-ledger-recovery"
+            analysis_dir = results_dir / analysis_id
+            analysis_dir.mkdir()
+            ledger_path = analysis_dir / "source_media_web_metadata_sources.json"
+            source = {
+                "id": "harvest-1",
+                "url": "https://example.test/film",
+                "retrieved_at": "2026-11-21T10:00:00+00:00",
+                "status": "retrieved",
+                "content_sha256": "abc123",
+                "fields": {"production_companies": ["Example Studio"]},
+            }
+            ledger_path.write_text(
+                json.dumps({"schema": "datascene.web_metadata_sources.v2", "sources": [source]}),
+                encoding="utf-8",
+            )
+            status = {
+                "analysis_id": analysis_id,
+                "source_media_web_metadata_sources": [],
+                "source_media_metadata": {"user_annotations": {"web_metadata_sources": []}},
+                "output_files": {"source_media_web_metadata_sources": str(ledger_path)},
+            }
+
+            with patch("api_server.RESULTS_DIR", results_dir):
+                write_source_media_metadata_files(status, refresh_master_schema=False)
+
+            restored = status["source_media_metadata"]["user_annotations"]["web_metadata_sources"]
+            self.assertEqual(restored, [source])
+            self.assertEqual(status["source_media_web_metadata_sources"], [source])
+
     def test_manual_organizations_survive_source_media_payload_rebuild(self):
         status = {
             "analysis_id": "analysis-organizations",
@@ -122,6 +157,10 @@ class SourceMediaMetadataContractTest(unittest.TestCase):
                     <tr><th>Starring</th><td><a>Daniel Craig</a><br><a>Lea Seydoux</a><br><a>Rami Malek</a><br><a>Lashana Lynch</a></td></tr>
                     <tr><th>Release dates</th><td>28 September 2021 (Royal Albert Hall)<br>30 September 2021 (United Kingdom)</td></tr>
                     <tr><th>Countries</th><td><a>United Kingdom</a><br><a>United States</a></td></tr>
+                    <tr><th>Production companies</th><td><a>Eon Productions</a><br><a>Metro-Goldwyn-Mayer</a></td></tr>
+                    <tr><th>Distributed by</th><td><a>Universal Pictures</a></td></tr>
+                    <tr><th>Running time</th><td>163 minutes</td></tr>
+                    <tr><th>Language</th><td><a>English</a></td></tr>
                   </table>
                   <h2><span id="Cast">Cast</span></h2>
                   <ul>
@@ -159,6 +198,13 @@ class SourceMediaMetadataContractTest(unittest.TestCase):
         self.assertIn("Jamaica", fields["places"])
         self.assertIn("CIA", fields["places"])
         self.assertIn("Five years later", fields["dates"])
+        self.assertEqual(fields["production_companies"], ["Eon Productions", "Metro-Goldwyn-Mayer"])
+        self.assertEqual(fields["production_countries"], ["United Kingdom", "United States"])
+        self.assertIn("28 September 2021 (Royal Albert Hall)", fields["release_dates"])
+        self.assertEqual(fields["production_years"], ["2021"])
+        self.assertEqual(fields["runtime"], "163 minutes")
+        self.assertEqual(fields["languages"], ["English"])
+        self.assertEqual(fields["distributors"], ["Universal Pictures"])
         self.assertNotIn("2012-12-27T23:33:31Z", fields["dates"])
         self.assertIn("James Bond films", fields["keywords"])
         self.assertNotIn("British spy action films", fields["keywords"])

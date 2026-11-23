@@ -133,6 +133,60 @@ candidate evidence; only an explicit analyst correction may supersede the
 confirmed claim. Datascene must never ask for a second confirmation merely
 because the producing or current model changed.
 
+### 3.9 Global comparison model
+
+Data comparison is a global Datascene operating practice, not a panel-specific invention. Quant and POS establish the canonical interaction grammar and every new comparison surface must reuse it unless a documented analytical requirement proves that a different structure is necessary.
+
+The global comparison model requires:
+
+1. **Videos are columns and analytical fields are rows.** This preserves a stable visual question across sources and supports horizontal comparison without changing the unit of analysis.
+2. **Video inclusion is explicit and project-bound.** A `Videos` control distinguishes included analyses from analyses that may be brought into the matrix. Foreign-project records fail closed.
+3. **Field visibility is controlled consistently.** A `Controls` surface shows or hides fields, expands or collapses rows, and does not alter the underlying governed data.
+4. **Missing is not zero.** Missing, unavailable, excluded, candidate, mature, stale, and contested states remain visually and semantically distinct.
+5. **The saloon doors swing both ways from every populated cell.** A comparison cell opens the governed analytical evidence and the corresponding source media at the same analysis, source clock, interval and—when available—geometry. Source selection can return to the same comparison context without rebuilding the matrix.
+6. **Navigation does not change comparison membership.** Opening a source or consumer may change the active analysis, but it must preserve selected videos, visible fields, comparison definition and scrollable matrix state.
+7. **Comparison definitions are durable and inspectable.** Saved definitions name the project, selected analyses, fields, editions, denominators, providers and missingness. Reopening must reproduce the same comparison or disclose changed inputs.
+8. **Shared labels do not imply equivalence.** Cross-video semantic, statistical or ontological equivalence requires an explicit governed rule; visual alignment alone never grants it.
+9. **Implementations reuse the global comparison frame.** Panel code supplies domain fields, cells, exports and source-evidence handlers. It must not independently reinvent column selection, row controls, missingness or source-return behaviour.
+
+Acceptance requires rendered proof with at least two project analyses: inclusion and removal, row controls, horizontal comparison, a missing cell, a populated cell opening both source and evidence, preserved matrix state after return, save/reopen, and project-boundary rejection.
+
+### 3.10 Feature-owned disclosure in analysis panels
+
+An analysis panel must not present every available capability, dataset and
+governance surface at once. Each independently operated feature owns one named
+dropdown disclosure. Examples include a source timeline, evidence candidates,
+a lens, an overview, a claim workspace, decisions, diagnostics and notices.
+
+The contract is:
+
+1. **One feature, one dropdown.** A feature's controls, data, state, actions and
+   local explanations live together under its own disclosure. They must not be
+   scattered across an always-visible dashboard.
+2. **Closed is the default.** Feature dropdowns begin collapsed. A table,
+   timeline, graph, metric group, form or diagnostic body appears only after
+   the analyst explicitly opens its feature.
+3. **The closed row is sufficient for orientation.** Its title may carry one
+   quiet status or count, but it must not become a substitute dashboard made
+   of badges, cards or alerts.
+4. **Opening is intentional and local.** Opening one feature must not
+   implicitly open unrelated siblings, change the source clock, mutate
+   governed data or discard another feature's state.
+5. **Direct action may disclose its result.** When an analyst explicitly
+   selects evidence or invokes a feature, Datascene may open the corresponding
+   inspector or result dropdown. This is a response to intent, not unsolicited
+   clutter.
+6. **Filters remain inside their feature.** Scope, maturity, search, sorting
+   and view controls belong inside the dropdown that owns the affected data.
+7. **No visual clutter without a request.** Loading, empty and error detail is
+   shown inside the relevant feature. A panel-wide interruption is reserved for
+   a condition that prevents the panel's primary operation.
+
+Acceptance requires a screenshot or UI test of the resting panel showing only
+compact closed feature rows, followed by a test proving that each feature can
+be opened, operated and closed independently without losing its project,
+analysis, source-time or governed-selection context.
+
 ## 4. Required evidence object and state contract
 
 Every reviewable evidence object must carry, directly or by resolvable reference:
@@ -384,6 +438,21 @@ The graph must:
 
 - show evidence, relations, maturity, uncertainty, and provenance;
 - distinguish presence, speaking, dialogue, participation, role, and interpretation;
+- detect dialogue over a bounded episode rather than only the final adjacent
+  pair or utterances carrying explicit connectives; repeated turns by one
+  presenter must retain the nearest distinct interlocutor within the governed
+  source-time context;
+- allow marker-independent speaker-turn changes to persist automatically as
+  reviewable dialogue candidates, with selected-layer traceback and scene or
+  visual support kept separate from the inference;
+- never convert co-presence, adjacency, shot construction, or a shared setting
+  into a directed addressee or mature `dialogue_with` fact without the required
+  governance;
+- apply the constellational principle economically by reusing governed
+  presenter maturity, turn timing, reviewed wording, named visual continuity,
+  scene continuity and pragmatic response cues before scheduling additional
+  inference; persist the support vector and keep the epistemic ceiling at
+  candidate;
 - calculate constellational likelihood without converting it into false certainty;
 - use mature confirmations to update related candidate probabilities;
 - prevent duplicate confirmation of the same canonical claim;

@@ -4,6 +4,63 @@ Date: 2026-05-25
 Current delivery sequence updated: 2026-09-22
 Embedded-contract activation register updated: 2026-09-29
 Status quo reconciled: 2026-10-21
+Media Forensics remaining-measurement register updated: 2026-11-21
+
+Media Forensics Lens 1.0 delivered: 2026-11-21. Remaining measurement producers
+below are backed-up capabilities rather than blockers for the 1.0 profile.
+
+Communicational Forensics operational slice started: 2026-11-21. Communicational
+Profile 1.0 and Argument Graph 1.0 reuse transcript, SFL, prosody, OCR, multimodal
+meaning and narrative producers; advanced inference families remain explicitly
+registered as capability gaps.
+
+Dialogue detection 1.0 updated: 2026-11-23. Discourse Relations now reconstructs
+bounded turn context and emits marker-independent speaker-change candidates.
+The generated candidates persist in the Communicational Profile without a human
+save, while directed addressee, intent and mature `dialogue_with` relations still
+require governed confirmation or a separately accepted inference threshold.
+Program-level robustness evidence and the six-file operational matrix are
+recorded in
+[the dialogue-detection robustness audit](datascene_dialogue_detection_robustness_audit_2026-11-23.md).
+
+Forensics 1.0 and remaining General Sprint readiness reconciled: 2026-11-23.
+Behavioural Forensics is the final named lens but does not supersede the open
+Stage 2, 3, 5 and 9 gates. Human pose/Video confirmation, canonical forensic
+profile projection into Master Schema, StatsKit eligibility, cross-lens
+persistence and representative runtime acceptance are registered as P0 work in
+[the readiness briefing](datascene_forensics_1_0_and_general_sprint_readiness_2026-11-23.md).
+
+### Remaining slice — operational constellational subclustering
+
+The empirical line-up is a governed family inventory and review surface; it is
+not yet a generally operational automatic clustering motor. The remaining slice
+must deliver **clusters within each eligible detection family** by consuming the
+family's measured embedding together with compatible constellational evidence:
+source-time adjacency, track continuity, scene/shot membership, co-presence,
+confirmed identity, pose/movement, expression, dialogue/speaker, audio events,
+objects/interactions and mature canonical labels.
+
+Required acceptance:
+
+- the full exploratory line-up invokes the motor rather than merely listing or
+  sorting detections;
+- every eligible family declares its embedding, distance/affinity method,
+  constellation features, weights, model/version and missingness policy;
+- representative, boundary, contradictory and excluded members navigate to
+  their exact source evidence;
+- threshold changes preview membership, merge/split, purity and downstream
+  effects without writing;
+- automatic subclusters remain candidate-only until governed confirmation;
+- labels or metadata spelling never substitute for a missing measured motor;
+- confirmed adjustments survive reopen and project export, reach Master Schema
+  through the canonical decision path and invalidate only affected consumers;
+  and
+- held-out fixtures and representative saved media demonstrate useful
+  separation, abstention and confirmation economy.
+
+The first delivery target is human pose/action/movement because it is a direct
+Behavioural Forensics prerequisite. The same shell then expands to eligible
+visual, audio and textual families without flattening their evidence contracts.
 
 ## Current status quo — 2026-10-21
 
@@ -64,6 +121,28 @@ Mitigation rule: transcript/scene adjacency and neighboring confirmed turns may
 rank candidates, but remain separately inspectable evidence. Only an analyst
 decision enters the canonical correction table until a held-out gate proves the
 speaker model and its abstention policy.
+
+### Media Forensics — unmeasured work to be delivered (registered 2026-11-21)
+
+The Media Profile now consumes retrieved production metadata, source-timed
+technical-quality measurements, audio-event structure, shot construction and
+measured speech-image synchrony. The following rows remain explicitly open;
+`not measured` and `not assessed` must not be presented as negative findings.
+
+| Remaining delivery | Short mitigation plan | Minimum acceptance evidence |
+|---|---|---|
+| Production-form classification expansion | **Initial constellational assessment delivered 2026-11-21:** retrieved cast/crew/company metadata, person/face detections, declared trailer form and OCR/graphic evidence now support qualified whole-source live-action and mixed-media candidates; unsupported forms return an explicit inconclusive assessment. Remaining: add source-timed animation, screen-recording, archival-aesthetic and CGI-specific producers plus immediate analyst confirm/correct controls. | Held-out labelled clips; per-class precision/recall and abstention; scene/shot navigation; correction survives reopen and overrides projections. |
+| Isolated camera movement | Add global feature tracking and robust background-motion estimation, separating camera transform from foreground object/person motion. Report pan, tilt, zoom, roll, static and uncertain intervals with method and coverage. | Synthetic-transform fixtures plus reviewed real shots; source-clock accuracy; confidence/coverage; visible failure and abstention states. |
+| Foreground/background sound and mix placement | Add source-separated or spatial/spectral audio descriptors for foreground salience, ambience bed, channel balance and dynamic relations. Preserve original waveform evidence and expose candidates rather than asserting production intent. | Known audio-mixture fixtures; level/source-time parity; audition navigation; separation uncertainty and analyst correction recorded. |
+| Non-speech sound-image relations | Align governed Foley/audio-event intervals with object, movement and scene evidence using temporal overlap and lag measurement. Keep causal/source attribution as a reviewable candidate. | Positive, negative and offset fixtures; lag-error and abstention measures; reciprocal Audio–Video navigation; no automatic causal confirmation. |
+| Metadata inconsistency assessment | Compare container/stream metadata, declared/retrieved source facts, duration/rate fields, hashes and saved source versions. Produce field-level differences with provenance instead of a single opaque warning. | Consistent, conflicting and missing-metadata fixtures; deterministic comparison receipt; exact source/version traceback; analyst disposition persists. |
+| Synthetic-media indicators | Introduce an optional, licence-compatible provider contract with calibrated detector outputs, model/version disclosure and explicit unsupported state. Combine detector output with provenance and compression evidence without treating absence as authenticity proof. | Held-out real/synthetic evaluation by relevant media family; calibration, false-positive and abstention reporting; provider-disabled behavior; analyst review required before maturation. |
+
+Delivery order: metadata inconsistency assessment first; camera movement and
+non-speech sound-image relations next because existing producers already supply
+most of their inputs; production-form and mix-placement follow as new measured
+producers; synthetic-media indicators remain optional until a licence-compatible
+provider passes the evaluation and runtime gates.
 
 Stage 0 delivery checkpoint (2026-10-13): the six-analysis COP30 workshop
 project now passes a reproducible, fail-closed baseline gate. Project,
@@ -220,8 +299,8 @@ Complete StatsKit and comparison workflows using versioned real layers. Every ru
 
 Remaining exploratory-clustering comparison slice (recorded 2 November 2026):
 
-- deliver a project-bound **video-to-video exploratory cluster comparison matrix** over explicitly selected analyses;
-- deliver a project/corpus-bound **corpus-to-corpus exploratory cluster comparison matrix** over explicitly selected, versioned corpus editions;
+- **Delivered 11 November 2026:** project-bound **video-to-video exploratory cluster comparison matrix** over explicitly selected analyses;
+- **Delivered 11 November 2026:** project/corpus-bound **corpus-to-corpus exploratory cluster comparison matrix** over explicitly selected, immutable corpus editions, with nested video accounts and source-return contributors retained;
 - compare governed cluster families without treating a shared spelling, detector class or nearest-neighbour result as automatic semantic or ontological equivalence;
 - keep mature, candidate, excluded, missing and unsupported populations separate, with their own denominators;
 - declare the unit of analysis, nesting, aggregation rule, detector/embedding/matcher and version for every matrix result;
@@ -229,12 +308,49 @@ Remaining exploratory-clustering comparison slice (recorded 2 November 2026):
 - expose comparable counts, coverage, cohesion/separation, temporal or spatial distribution, recurrence, exclusivity, conflicts and uncertainty only where the contributing family contracts support those measures; and
 - allow drill-down from every matrix cell to the contributing video, family, artefact and canonical decision receipt.
 
+**Delivered 11 November 2026:** corpus cells now expand into a panel-local
+contributor drawer listing every contributing video, source clock, available
+source interval, provider lineage, governed label, retained member reference
+and canonical decision receipt. Each contributor has its own reciprocal
+source/family-evidence navigation. Legacy editions disclose unavailable member
+identities or coordinates and are not falsely invalidated merely because a
+newer account schema adds those disclosure fields.
+
 The video matrix and corpus matrix are separate deliverables. Corpus aggregation
 may consume completed video-level cluster accounts, but it may not manufacture a
 cross-corpus family, relation, taxonomy alignment or Datascene ontology term.
 Any proposed alignment remains reviewable and analyst-governed. Acceptance must
 include save/reopen, correction invalidation, project isolation and portable
 export/reimport of the comparison definition and its exact input editions.
+
+**Delivered 11 November 2026:** save/reopen, project isolation and targeted
+correction invalidation now operate for immutable cluster-corpus editions. A
+new correction generation compares current and frozen family accounts, marks
+only changed family cells stale, preserves the prior edition, and does not
+invalidate an unchanged cluster account.
+
+**Delivered 11 November 2026:** portable export/reimport now packages the saved
+comparison definition with every exact immutable input edition under a SHA-256
+content identity. Import verifies integrity, project scope, reference order and
+deterministic definition reproduction; same-ID/different-content conflicts fail
+closed and successful imports write a durable receipt.
+
+**Delivered 11 November 2026:** corpus cells now carry a versioned descriptive
+measurement envelope separating accepted-evidence coverage, mature share and
+recurrence from exploratory candidate uncertainty. Every value declares its
+numerator/denominator, unit, nesting, method and version. Temporal distribution
+is computed only when governed intervals exist; cohesion, separation, spatial
+distribution, exclusivity and conflict rate remain explicitly `unsupported`
+without a family contract/producer. Missing populations remain null/missing,
+and stale eligible measures become `recompute_required`.
+
+**Delivered 16 November 2026:** comparison envelopes now feed governed,
+family-scoped descriptive findings and relevance diagnostics. Each diagnostic
+retains its exact corpus-edition cells, denominators, missing/stale limits and
+candidate uncertainty. Inferential significance remains explicitly
+`unsupported` until a population, sampling model and test are declared;
+propositions remain analyst-review candidates, cannot mature automatically and
+never grant semantic or ontological equivalence.
 
 Separate exploratory candidate measures from accepted-evidence measures and label their denominators. Feed findings, significance/relevance diagnostics and subsequent propositions with explicit scope and quality. A missing consumer response initiates the governed recovery ladder. Only an evidenced `rehydration_failed` result may surface as `not computed`; an absent producer is `unsupported`, and a stale eligible result is `recompute required`. A proxy is identified as a proxy.
 
@@ -261,6 +377,26 @@ separation, directed/selectable/labeled edges, stable Narrative Agent colors and
 source-linked JPEG crops for eligible Narrative Agent and object nodes. Rendered
 manual acceptance and the remaining confirmation-image families are still open;
 the first shell must not be reported as final publication readiness.
+
+Foley exploratory-family structural slice delivered 16 November 2026: the
+shared empirical workbench now separates discrete Foley events from speech,
+speaker/voice, prosody, music and silence; supports governed confirmation,
+reassignment, exclusion, merge and split; and writes append-only source-member
+lineage, inverse-operation metadata and targeted affected-family recomputation
+scope through canonical proliferation decisions. Foley-specific acoustic
+embedding competition remains explicitly unsupported until a measured producer
+is registered; no proxy cohesion or nearest-family claim is manufactured.
+
+Foley acoustic measurement and optional semantic-recognition slice delivered
+16 November 2026: bounded source-WAV intervals now produce a versioned native
+32-dimensional temporal/spectral embedding, family centroid, cohesion,
+separation, representative, boundary and nearest-competing-family account.
+The preliminary Foley taxonomy is an explicit review schematic, not a keyword
+classifier. An optional local AST/AudioSet provider can propose semantic labels;
+its model id/revision, BSD-3-Clause weight licence and CC-BY-SA-4.0 ontology
+boundary are recorded. Model download is never implicit, absent weights remain
+visible, embeddings stay in a private sidecar, and every automatic label remains
+a candidate until analyst confirmation.
 
 Build on already-governed agent references; tracking does not decide who a person is. Record effective tracker settings, calibrate false joins, fragmentation and boundary leakage, and present proposed collection membership and gaps. Membership edits preserve each source occurrence. Confirmed collections project through the same canonical path.
 

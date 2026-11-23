@@ -1174,6 +1174,12 @@ export function MenuBar() {
           },
         },
         {
+          label: "Web Sources",
+          onClick: () => {
+            openPanel("WebSources", selectedVideoId ? { videoId: selectedVideoId } : {});
+          },
+        },
+        {
           label: "StatsKit",
           onClick: () => {
             openSourceLinkedPanel("StatsKit");
@@ -1192,6 +1198,18 @@ export function MenuBar() {
           label: "Admin / Observability",
           onClick: () => {
             openSourceLinkedPanel("AdminObservability");
+          },
+        },
+        {
+          label: "Admin / Access",
+          onClick: () => {
+            openPanel("AdminAccess");
+          },
+        },
+        {
+          label: "Forensic Evidence Board",
+          onClick: () => {
+            openSourceLinkedPanel("ForensicEvidenceBoard");
           },
         },
         {

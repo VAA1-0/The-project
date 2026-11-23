@@ -1349,6 +1349,12 @@ export interface SourceMediaMetadata {
     description?: string;
     persons?: string[];
     organizations?: string[];
+    production_company?: string;
+    production_studio?: string;
+    production_country?: string;
+    production_year?: string;
+    production_date?: string;
+    production_period?: string;
     character_roles?: string[];
     character_definitions?: Array<{
       character_name?: string;
@@ -1473,6 +1479,9 @@ export interface SourceMediaMetadata {
       status?: string;
       http_status?: number;
       content_type?: string;
+      content_bytes?: number;
+      content_sha256?: string;
+      harvest_contract?: string;
       fields?: {
         title?: string;
         description?: string;
@@ -1487,6 +1496,13 @@ export interface SourceMediaMetadata {
           person?: string;
           department?: string;
         }>;
+        production_companies?: string[];
+        production_countries?: string[];
+        release_dates?: string[];
+        production_years?: string[];
+        runtime?: string;
+        languages?: string[];
+        distributors?: string[];
         places?: string[];
         dates?: string[];
         keywords?: string[];
@@ -1935,6 +1951,50 @@ class ApiService {
     const context = hermeneuticContextQuery(analysisId);
     const response = await fetch(`${this.baseURL}/api/analysis/${encodeURIComponent(analysisId)}/completion?${context}`);
     if (!response.ok) throw new Error((await response.text()) || "Completion account unavailable");
+    return response.json();
+  }
+
+  async compareProjectVideoClusters(projectId: string, analysisIds: string[], contextAnalysisId: string): Promise<any> {
+    const query = new URLSearchParams({ context_analysis_id: contextAnalysisId });
+    const response = await fetch(
+      `${this.baseURL}/api/projects/${encodeURIComponent(projectId)}/exploratory-clusters/video-comparison?${query}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ analysis_ids: analysisIds, context_analysis_id: contextAnalysisId }),
+      },
+    );
+    if (!response.ok) throw new Error((await response.text()) || "Cluster comparison unavailable");
+    return response.json();
+  }
+
+  async listProjectClusterCorpusEditions(projectId: string): Promise<any> {
+    const response = await fetch(`${this.baseURL}/api/projects/${encodeURIComponent(projectId)}/exploratory-clusters/corpus-editions`, { cache: "no-store" });
+    if (!response.ok) throw new Error((await response.text()) || "Cluster corpus editions unavailable");
+    return response.json();
+  }
+
+  async createProjectClusterCorpusEdition(projectId: string, analysisIds: string[], contextAnalysisId: string, title = ""): Promise<any> {
+    const response = await fetch(`${this.baseURL}/api/projects/${encodeURIComponent(projectId)}/exploratory-clusters/corpus-editions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ analysis_ids: analysisIds, context_analysis_id: contextAnalysisId, title }) });
+    if (!response.ok) throw new Error((await response.text()) || "Cluster corpus edition could not be frozen");
+    return response.json();
+  }
+
+  async compareProjectClusterCorpora(projectId: string, editionIds: string[]): Promise<any> {
+    const response = await fetch(`${this.baseURL}/api/projects/${encodeURIComponent(projectId)}/exploratory-clusters/corpus-comparison`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ edition_ids: editionIds }) });
+    if (!response.ok) throw new Error((await response.text()) || "Corpus cluster comparison unavailable");
+    return response.json();
+  }
+
+  async exportProjectClusterCorpusComparison(projectId: string, comparisonId: string): Promise<any> {
+    const response = await fetch(`${this.baseURL}/api/projects/${encodeURIComponent(projectId)}/exploratory-clusters/corpus-comparison/export`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ comparison_id: comparisonId }) });
+    if (!response.ok) throw new Error((await response.text()) || "Portable corpus comparison export failed");
+    return response.json();
+  }
+
+  async importProjectClusterCorpusComparison(projectId: string, bundle: any): Promise<any> {
+    const response = await fetch(`${this.baseURL}/api/projects/${encodeURIComponent(projectId)}/exploratory-clusters/corpus-comparison/import`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bundle }) });
+    if (!response.ok) throw new Error((await response.text()) || "Portable corpus comparison import failed");
     return response.json();
   }
 
@@ -2616,6 +2676,21 @@ class ApiService {
       throw new Error(
         `Empirical cluster preview failed: ${response.status} ${response.statusText} - ${errorText}`,
       );
+    }
+    return response.json();
+  }
+
+  async measureFoleyAcoustics(
+    analysisId: string,
+    request: Record<string, unknown> = {},
+  ): Promise<Record<string, any>> {
+    const response = await fetch(
+      `${this.baseURL}/api/analysis/${encodeURIComponent(analysisId)}/foley/acoustic/measure`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) },
+    );
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Foley acoustic measurement failed: ${response.status} ${response.statusText} - ${errorText}`);
     }
     return response.json();
   }
@@ -3397,6 +3472,12 @@ class ApiService {
       description?: string;
       persons?: string[];
       organizations?: string[];
+      production_company?: string;
+      production_studio?: string;
+      production_country?: string;
+      production_year?: string;
+      production_date?: string;
+      production_period?: string;
       character_roles?: string[];
       character_definitions?: Array<Record<string, unknown>>;
       narrative_agent_profiles?: Array<Record<string, unknown>>;
@@ -3864,8 +3945,10 @@ class ApiService {
         }
       }
 
+      const backendParams = new URLSearchParams({ limit: String(limit) });
+      if (projectId) backendParams.set("project_id", projectId);
       const response = await fetch(
-        `${this.baseURL}/api/analyses?limit=${limit}`,
+        `${this.baseURL}/api/analyses?${backendParams.toString()}`,
         // A catalogue may span several project corpora and hydrate persisted
         // records from disk. Two seconds forced a silent Marcella-only local
         // fallback on the current workstation even while the backend was healthy.
