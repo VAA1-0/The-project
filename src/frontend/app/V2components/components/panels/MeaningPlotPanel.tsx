@@ -5570,16 +5570,29 @@ export default function MeaningPlotPanel({
   }) => {
     const requestedNodeId = String(request.nodeId || "").trim();
     const requestedLabel = normalizeAgentKey(request.label);
-    const node = meaningNetworkNodes.find((candidate) => {
-      if (requestedNodeId && candidate.node_id === requestedNodeId) return true;
-      const candidateKeys = narrativeAgentAnnotationCardMatchKeys(candidate, renamedMeaningNetworkMarkers);
-      return candidateKeys.some((key) =>
-        requestedNodeId
-          ? requestedNodeId.includes(key) || key.includes(requestedNodeId)
-          : requestedLabel && (key === requestedLabel || key.includes(requestedLabel) || requestedLabel.includes(key)),
-      );
-    });
-    if (!node) return;
+    const node = meaningNetworkNodes.find((candidate) => requestedNodeId && candidate.node_id === requestedNodeId)
+      || meaningNetworkNodes.find((candidate) => {
+        if (!requestedLabel || !isNarrativeAgentMeaningNode(candidate)) return false;
+        const candidateKeys = narrativeAgentAnnotationCardMatchKeys(candidate, renamedMeaningNetworkMarkers);
+        return candidateKeys.some((key) => key === requestedLabel);
+      })
+      || (requestedNodeId
+        ? meaningNetworkNodes.find((candidate) => {
+          const candidateKeys = narrativeAgentAnnotationCardMatchKeys(candidate, renamedMeaningNetworkMarkers);
+          return candidateKeys.some((key) => requestedNodeId.includes(key) || key.includes(requestedNodeId));
+        })
+        : undefined);
+    if (!node) {
+      setSelectedMeaningNetworkNodeId("");
+      setMeaningNetworkSheet(null);
+      eventBus.emit("meaningNetworkNarrativeAgentFocusUnresolved", {
+        videoId: selectedVideoId,
+        requested_node_id: requestedNodeId,
+        requested_label: String(request.label || "").trim(),
+        opened_from: request.sourcePanel || "NarrativeAgentPanel",
+      });
+      return;
+    }
     setMeaningNetworkViewMode("graph");
     setSelectedMeaningNetworkNodeId(node.node_id);
     setMeaningNetworkSheet({ kind: "node", node });

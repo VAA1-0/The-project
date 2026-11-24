@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiService } from "@/lib/api-service";
 import { eventBus } from "@/lib/golden-layout-lib/eventBus";
 import { individualNarrativeAgentLabel } from "@/lib/narrative-agent-registry";
 import { openVideoAtTime } from "@/lib/video-navigation";
 import { getBrowserStorageItem, setBrowserStorageItem } from "@/lib/browser-storage";
+import MeaningPlotPanel from "./panels/MeaningPlotPanel";
 
 type Occurrence = {
   occurrence_id: string;
@@ -48,6 +49,24 @@ type RelationTicket = {
     return_ticket_id?: string;
     preserve_review_position?: boolean;
   } | null;
+};
+
+type ContinuityGraphNode = {
+  node_id: string;
+  node_type: string;
+  label: string;
+  attributes?: Record<string, unknown>;
+  maturity?: { level?: string; authority?: string; confidence?: number };
+  evidence_refs?: Array<{ analysis_id?: string; source_type?: string; time_range?: { start?: number; end?: number } }>;
+};
+
+type ContinuityGraphEdge = {
+  edge_id: string;
+  source_node_id: string;
+  target_node_id: string;
+  edge_type: string;
+  maturity?: { level?: string; authority?: string; confidence?: number };
+  evidence_refs?: Array<{ analysis_id?: string; source_type?: string; time_range?: { start?: number; end?: number } }>;
 };
 
 type ConstellationalDialogueCandidate = {
@@ -161,8 +180,8 @@ type ContinuityPayload = {
     };
     graph_projection?: {
       revision?: string;
-      nodes?: Array<Record<string, unknown>>;
-      edges?: Array<Record<string, unknown>>;
+      nodes?: ContinuityGraphNode[];
+      edges?: ContinuityGraphEdge[];
       relation_tickets?: RelationTicket[];
     };
     constellational_snapshot?: ConstellationalSnapshot;
@@ -244,9 +263,11 @@ export default function NarrativeAgentContinuityWorkbench({
   const [reviewHydratedKey, setReviewHydratedKey] = useState("");
   const [reviewPersistenceNote, setReviewPersistenceNote] = useState("");
   const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [activeWorkbench, setActiveWorkbench] = useState<"occurrences" | "timeline" | "compare" | "voice" | "relations" | "confirm">("timeline");
   const [selectedAudioMatches, setSelectedAudioMatches] = useState<Set<string>>(new Set());
   const [audioDecisionReceipts, setAudioDecisionReceipts] = useState<Record<string, { state: string; revision?: string }>>({});
   const [sourceDecisionReceipts, setSourceDecisionReceipts] = useState<Record<string, { state: string; revision?: string; maturity: string }>>({});
+  const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
   const reviewStorageKey = `vaa1.continuity-review.${projectId}.${analysisId}.${agent.trim().toLocaleLowerCase()}`;
 
   useEffect(() => {
@@ -401,7 +422,6 @@ export default function NarrativeAgentContinuityWorkbench({
   const activeRelationTickets = relationTickets.filter((ticket) =>
     (ticket.evidence_refs || []).some((evidence) => evidence.analysis_id === analysisId),
   );
-
   const openRelationSource = (ticket: RelationTicket) => {
     const navigation = ticket.source_navigation;
     const evidence = ticket.evidence_refs?.[0];
@@ -714,7 +734,74 @@ export default function NarrativeAgentContinuityWorkbench({
           {confirmedMetadataRoles.map((role) => <span key={role} className="rounded border border-slate-600 bg-slate-800/60 px-1.5 py-0.5 text-[9px] text-slate-100">{role} · 100% confirmed</span>)}
         </div> : null}
 
-        <div className="mt-3 border-y border-slate-800 py-3" aria-label="Active-video Narrative Agent analysis" data-vaa1-active-video-narrative-agent-path="true">
+        <nav className="sticky top-0 z-10 mt-3 grid grid-cols-6 gap-px rounded border border-slate-800 bg-slate-800" aria-label="Continuity workbench modules" data-vaa1-continuity-module-rail="true">
+          {([
+            ["occurrences", "Occurrences", activeOccurrences.length],
+            ["timeline", "Timeline", activeOccurrences.length],
+            ["compare", "Cross-video", artifacts.length],
+            ["voice", "Voice", audioSuggestions.length],
+            ["relations", "Relations", activeRelationTickets.length],
+            ["confirm", "Add evidence", "＋"],
+          ] as const).map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveWorkbench(id)}
+              aria-pressed={activeWorkbench === id}
+              className={`flex min-w-0 items-center justify-between gap-1 bg-[#171717] px-2 py-2 text-left ${activeWorkbench === id ? "text-cyan-100 shadow-[inset_0_-2px_0_#22d3ee]" : "text-slate-400 hover:bg-[#1d1d1d]"}`}
+            >
+              <span className="truncate text-[9px] font-medium uppercase tracking-[0.08em]">{label}</span>
+              <span className="text-[9px] tabular-nums text-slate-500">{count}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="max-h-[62vh] overflow-y-auto pr-1" data-vaa1-continuity-active-canvas={activeWorkbench}>
+
+        {activeWorkbench === "timeline" ? (
+          <section
+            className="mt-3"
+            data-vaa1-governed-occurrence-timeline="true"
+            data-vaa1-narrative-agent-uses-meaning-network-workspace="true"
+          >
+            <div
+              className="sticky top-0 z-20 mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-cyan-900/60 bg-[#0b1012]/95 px-3 py-2 shadow-lg shadow-black/30 backdrop-blur"
+              data-vaa1-narrative-agent-graph-selector="true"
+            >
+              <div>
+                <div className="text-[9px] font-medium uppercase tracking-[0.12em] text-cyan-200">Graph Narrative Agent</div>
+                <div className="mt-0.5 text-[9px] text-slate-500">Change the governed identity without leaving the graph workspace.</div>
+              </div>
+              <label className="flex min-w-[240px] items-center gap-2 text-[9px] uppercase tracking-wide text-slate-500">
+                Known agent
+                <select
+                  value={selectedKnownAgent}
+                  onChange={(event) => {
+                    const nextAgent = event.target.value;
+                    if (!nextAgent) return;
+                    setAgent(nextAgent);
+                    publishAgentSelection(nextAgent);
+                  }}
+                  className="min-w-0 flex-1 rounded border border-slate-700 bg-[#171717] px-2 py-1.5 text-xs normal-case text-slate-100"
+                  data-vaa1-narrative-agent-graph-known-agent-select="true"
+                  aria-label="Change Narrative Agent in graph"
+                >
+                  <option value="">Select a known Narrative Agent…</option>
+                  {availableAgentLabels.map((label) => <option key={`graph:${label.toLocaleLowerCase()}`} value={label}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+            <MeaningPlotPanel
+              key={`${analysisId}:${agent}`}
+              videoId={analysisId}
+              initialMeaningNetworkViewMode="graph"
+              dedicatedMeaningNetworkPanel
+              focusNarrativeAgentLabel={agent}
+            />
+          </section>
+        ) : null}
+
+        {activeWorkbench === "occurrences" ? <div className="mt-3 border-y border-slate-800 py-3" aria-label="Active-video Narrative Agent analysis" data-vaa1-active-video-narrative-agent-path="true">
           <div className="mb-2 text-[10px] uppercase tracking-wide text-cyan-200">Active-video Narrative Agent path</div>
           <div className="rounded border border-cyan-900/50 bg-slate-950/50 p-2">
                 <button type="button" onClick={() => openVideoAtTime(activeArtifact.analysis_id, Number(activeOccurrences[0]?.source_interval?.start || 0))} className="w-full truncate text-left text-[10px] font-medium text-cyan-100 hover:text-white" title={activeArtifact.filename}>{activeArtifact.filename || activeArtifact.analysis_id}</button>
@@ -741,9 +828,9 @@ export default function NarrativeAgentContinuityWorkbench({
                   }) : <div className="rounded border border-dashed border-slate-800 px-2 py-3 text-center text-[9px] text-slate-600">No {agent || "agent"} evidence in this active video</div>}
                 </div>
           </div>
-        </div>
+        </div> : null}
 
-        <div className="mt-3 rounded border border-slate-800 bg-slate-950/30" data-vaa1-narrative-agent-comparison="true">
+        {activeWorkbench === "compare" ? <div className="mt-3 rounded border border-slate-800 bg-slate-950/30" data-vaa1-narrative-agent-comparison="true">
           <button type="button" onClick={() => setComparisonOpen((current) => !current)} className="flex w-full items-center justify-between px-2 py-2 text-left">
             <span><span className="text-[10px] uppercase tracking-wide text-cyan-200">Narrative Agent comparison</span><span className="ml-2 text-[9px] text-slate-500">{artifacts.length} project videos</span></span>
             <span className="text-[10px] text-slate-500">{comparisonOpen ? "Close matrix" : "Open matrix"}</span>
@@ -761,9 +848,9 @@ export default function NarrativeAgentContinuityWorkbench({
               </tr>)}</tbody>
             </table>
           </div> : null}
-        </div>
+        </div> : null}
 
-        <div className="mt-3 rounded border border-cyan-900/50 bg-cyan-950/10 p-2" data-vaa1-narrative-agent-audio-matching="true">
+        {activeWorkbench === "voice" ? <div className="mt-3 rounded border border-cyan-900/50 bg-cyan-950/10 p-2" data-vaa1-narrative-agent-audio-matching="true">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><div className="text-[10px] uppercase tracking-wide text-cyan-200">Narrative Agent audio sample matches</div><div className="text-[9px] text-slate-500">A confirmed speaker interval is the mature seed. Only audio windows inside this private analyzed artifact may appear here.</div></div>
             <span className="text-[9px] text-slate-500">{activeAudioSeeds.length} mature seed · {audioSuggestions.length} suggestions</span>
@@ -805,9 +892,9 @@ export default function NarrativeAgentContinuityWorkbench({
               <button type="button" disabled={busy || !selectedAudioMatches.size} onClick={() => void decideAudioMatches("reject_audio_match", [...selectedAudioMatches])} className="rounded border border-rose-900 px-1.5 py-0.5 text-[9px] text-rose-200">Reject selected</button>
             </div>
           </> : <div className="mt-2 rounded border border-dashed border-slate-800 p-2 text-[9px] text-slate-500">The mature seed is saved. No eligible project audio sample windows are currently available for comparison.</div>}
-        </div>
+        </div> : null}
 
-        <div className="mt-3 rounded border border-slate-800 bg-slate-950/40 p-2" data-vaa1-constellational-dialogue-candidates="true">
+        {activeWorkbench === "relations" ? <><div className="mt-3 rounded border border-slate-800 bg-slate-950/40 p-2" data-vaa1-constellational-dialogue-candidates="true">
           <div className="text-[10px] uppercase tracking-wide text-cyan-200">Constellational snapshot</div>
           <div className="mt-1 text-[9px] text-slate-500">Presence proliferates automatically. Dialogue remains a visible probability-bearing candidate until its semantic relation is reviewed.</div>
           <div className="mt-2 grid gap-1.5 md:grid-cols-2">
@@ -848,9 +935,9 @@ export default function NarrativeAgentContinuityWorkbench({
               </div>;
             })}
           </div>
-        </div> : null}
+        </div> : null}</> : null}
 
-        <div className="mt-3 rounded border border-slate-800 bg-slate-950/40 p-2" data-vaa1-continuity-source-editor={editorOpen ? "open" : "closed"}>
+        {activeWorkbench === "confirm" ? <><div className="mt-3 rounded border border-slate-800 bg-slate-950/40 p-2" data-vaa1-continuity-source-editor={editorOpen ? "open" : "closed"}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><div className="text-[10px] uppercase tracking-wide text-cyan-200/80">Confirm source input at current artifact</div><div className="text-[9px] text-slate-500">Every explicit user confirmation is immediately mature Master Schema data and proliferates to associated panels.</div></div>
             <div className="flex items-center gap-2">
@@ -888,8 +975,9 @@ export default function NarrativeAgentContinuityWorkbench({
           <button type="button" disabled={busy || !relatedCollection.trim()} onClick={() => void decide("split", { related: [relatedCollection.trim()] })} className="rounded border border-amber-800 px-2 py-1 text-[10px] text-amber-100">Split</button>
           <button type="button" disabled={busy || !relatedCollection.trim()} onClick={() => void decide("merge", { related: [relatedCollection.trim()] })} className="rounded border border-violet-800 px-2 py-1 text-[10px] text-violet-100">Merge</button>
           <span className="ml-auto text-[9px] text-slate-500">{payload?.continuity_projection?.canonical_collection?.maturity || "membership_review"}</span>
-        </div>
+        </div></> : null}
         {message ? <div className="mt-2 rounded border border-slate-800 px-2 py-1.5 text-[10px] text-slate-300" role="status">{message}</div> : null}
+        </div>
       </div>
     </section>
   );

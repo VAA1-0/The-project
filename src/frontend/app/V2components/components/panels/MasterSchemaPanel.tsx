@@ -2657,7 +2657,26 @@ function buildNarrativeAgentGraphModel(
       );
     });
 
-  return { nodes, edges };
+  const timedNodes = nodes.filter((node) => node.kind !== "agent" && node.time !== undefined);
+  const times = timedNodes.map((node) => Number(node.time));
+  const minimumTime = times.length ? Math.min(...times) : 0;
+  const maximumTime = times.length ? Math.max(...times) : minimumTime + 1;
+  const span = Math.max(0.001, maximumTime - minimumTime);
+  const laneY: Record<NarrativeAgentGraphNode["kind"], number> = {
+    agent: 10,
+    source: 30,
+    scene: 50,
+    occurrence: 70,
+    cue: 88,
+  };
+  const linearNodes = nodes.map((node) => ({
+    ...node,
+    x: node.kind === "agent" || node.time === undefined
+      ? 5
+      : 10 + ((Number(node.time) - minimumTime) / span) * 84,
+    y: laneY[node.kind],
+  }));
+  return { nodes: linearNodes, edges };
 }
 
 function clampNarrativeAgentScore(value: number): number {
@@ -3916,6 +3935,8 @@ function PanelDropdownSection({
   sectionId,
   layoutOrder = "",
   quiet = false,
+  hidden = false,
+  bodyOnly = false,
   children,
 }: {
   title: string;
@@ -3925,8 +3946,33 @@ function PanelDropdownSection({
   sectionId?: string;
   layoutOrder?: string;
   quiet?: boolean;
+  hidden?: boolean;
+  bodyOnly?: boolean;
   children: React.ReactNode;
 }) {
+  if (hidden) return null;
+
+  if (bodyOnly) {
+    return (
+      <section
+        id={sectionId}
+        className={`${layoutOrder} shrink-0 border-b border-white/8 bg-[#222222]`}
+        data-vaa1-feature-surface="true"
+      >
+        <div className="flex items-start justify-between gap-2 border-b border-white/8 bg-[#1d1d1d] px-3 py-2">
+          <div className="min-w-0">
+            <h3 className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-300">{title}</h3>
+            {summary ? <p className="mt-0.5 max-w-[90ch] text-[9px] leading-relaxed text-slate-500">{summary}</p> : null}
+          </div>
+          {count !== undefined ? (
+            <span className="shrink-0 rounded-full border border-white/10 bg-[#101010] px-2 py-1 text-[9px] tabular-nums text-slate-300">{count}</span>
+          ) : null}
+        </div>
+        <div>{children}</div>
+      </section>
+    );
+  }
+
   return (
     <details
       id={sectionId}
@@ -4023,6 +4069,9 @@ function NarrativeAgentCharacterPathsHome({
     [analysisData, canonicalClaims, videoId],
   );
   const [selectedAgentKey, setSelectedAgentKey] = useState("");
+  const [comparisonAgentKey, setComparisonAgentKey] = useState("");
+  const [activeWorkspaceView, setActiveWorkspaceView] = useState<"confirm" | "compare" | "function">("confirm");
+  const [activeWorkspaceTool, setActiveWorkspaceTool] = useState<"next" | "evidence" | "analysis" | "visual" | "memory" | "role" | "metrics">("next");
   const [activeNarrativeAgentArchetypeLens, setActiveNarrativeAgentArchetypeLens] =
     useState<NarrativeAgentArchetypeLensId>("shakespearean_performativity");
   const [selectedGraphNodeId, setSelectedGraphNodeId] = useState("");
@@ -4064,6 +4113,7 @@ function NarrativeAgentCharacterPathsHome({
     return () => eventBus.off("narrativeAgentSelectionChanged", handler);
   }, [rows, selectedAgentKey, videoId]);
   const selectedRow = rows.find((row) => row.key === selectedAgentKey) || rows[0];
+  const comparisonRow = rows.find((row) => row.key === comparisonAgentKey) || rows.find((row) => row.key !== selectedRow?.key);
   const selectedTimelineHandles = selectedRow ? narrativeAgentTimelineHandles(selectedRow) : [];
   const activeNarrativeAgentArchetype = narrativeAgentArchetypeLensById(activeNarrativeAgentArchetypeLens);
   const selectedGraphModel = selectedRow
@@ -4143,6 +4193,52 @@ function NarrativeAgentCharacterPathsHome({
     continuityCandidates: selectedIdentityContinuityCandidates,
     recommendationsCount: selectedCharacterRecommendations.length,
   }) : null;
+  const selectedProfileMaturity = selectedRow ? [
+    {
+      id: "profile",
+      label: "Profile",
+      state: selectedRow.profileIds.length > 0 ? "mature" : "candidate",
+      detail: selectedRow.profileIds.length > 0
+        ? `${selectedRow.profileIds.length} governed profile record${selectedRow.profileIds.length === 1 ? "" : "s"}`
+        : "Candidate identity only",
+    },
+    {
+      id: "visual",
+      label: "Visual",
+      state: selectedVisualSampleSlots.length > 0 ? "measured" : "missing",
+      detail: selectedVisualSampleSlots.length > 0
+        ? `${selectedVisualSampleSlots.length} source-linked visual sample${selectedVisualSampleSlots.length === 1 ? "" : "s"}`
+        : "No source-linked visual samples",
+    },
+    {
+      id: "voice",
+      label: "Voice",
+      state: selectedAudioSampleSlots.length > 0 || selectedAudiovisualSampleSlots.length > 0 ? "measured" : "missing",
+      detail: selectedAudioSampleSlots.length > 0 || selectedAudiovisualSampleSlots.length > 0
+        ? `${selectedAudioSampleSlots.length + selectedAudiovisualSampleSlots.length} source-linked audio sample${selectedAudioSampleSlots.length + selectedAudiovisualSampleSlots.length === 1 ? "" : "s"}`
+        : "No source-linked voice samples",
+    },
+    {
+      id: "continuity",
+      label: "Continuity",
+      state: selectedRow.scenePresence.length > 0 ? "measured" : selectedIdentityContinuityCandidates.length > 0 ? "candidate" : "missing",
+      detail: selectedRow.scenePresence.length > 0
+        ? `${selectedRow.scenePresence.length} source-linked scene occurrence${selectedRow.scenePresence.length === 1 ? "" : "s"}`
+        : selectedIdentityContinuityCandidates.length > 0
+          ? `${selectedIdentityContinuityCandidates.length} candidate match${selectedIdentityContinuityCandidates.length === 1 ? "" : "es"}`
+          : "No continuity evidence",
+    },
+    {
+      id: "authority",
+      label: "Confirmed",
+      state: selectedRow.manualCount > 0 ? "mature" : "missing",
+      detail: selectedRow.manualCount > 0
+        ? `${selectedRow.manualCount} analyst confirmation${selectedRow.manualCount === 1 ? "" : "s"}`
+        : "No analyst confirmation",
+    },
+  ] as const : [];
+  const selectedProfilePopulatedDimensions = selectedProfileMaturity.filter((dimension) => dimension.state !== "missing").length;
+  const selectedProfileMatureDimensions = selectedProfileMaturity.filter((dimension) => dimension.state === "mature").length;
   useEffect(() => {
     const handler = (time: number) => {
       const next = Number(time);
@@ -4372,38 +4468,139 @@ function NarrativeAgentCharacterPathsHome({
       data-vaa1-narrative-agent-character-paths="true"
       data-vaa1-narrative-agent-reading-layout="operational-first"
     >
-      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-white/8 bg-[#141414] px-3 py-2">
-        <div className="min-w-0">
-          <div className="text-[11px] uppercase tracking-[0.14em] text-slate-400">
-            Character governance
+      <div
+        className="order-1 border-b border-white/8 bg-[#181818] px-3 py-2"
+        data-vaa1-narrative-agent-profile-maturity="true"
+        data-vaa1-profile-maturity-is-evidence-coverage="true"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="truncate text-[11px] font-medium text-slate-200">
+              {selectedRow?.label || "No Narrative Agent selected"}
+            </div>
+            <div className="mt-0.5 text-[9px] text-slate-500">
+              Data profile maturity · evidence coverage, not identity certainty
+            </div>
           </div>
-          <span className="sr-only">
-            Start with one character, then inspect what Datascene knows, what is missing, and what should be confirmed next.
+          <span className="shrink-0 rounded-full border border-white/10 bg-[#101010] px-2 py-1 text-[9px] tabular-nums text-slate-300">
+            {selectedRow ? `${selectedProfilePopulatedDimensions}/5 populated · ${selectedProfileMatureDimensions}/5 mature` : "No profile"}
           </span>
         </div>
+        <div className="mt-2 grid grid-cols-5 gap-1" role="list" aria-label="Narrative Agent data profile maturity">
+          {selectedProfileMaturity.map((dimension) => (
+            <div
+              key={dimension.id}
+              role="listitem"
+              title={`${dimension.label}: ${dimension.detail}`}
+              className="min-w-0"
+              data-vaa1-profile-maturity-dimension={dimension.id}
+              data-vaa1-profile-maturity-state={dimension.state}
+            >
+              <div className={`h-1.5 rounded-full ${
+                dimension.state === "mature"
+                  ? "bg-emerald-400"
+                  : dimension.state === "measured"
+                    ? "bg-cyan-500"
+                    : dimension.state === "candidate"
+                      ? "bg-amber-500"
+                      : "bg-slate-800"
+              }`} />
+              <div className="mt-1 truncate text-[8px] uppercase tracking-[0.08em] text-slate-500">
+                {dimension.label}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="order-2 border-b border-white/8 bg-[#1c1c1c] p-2" data-vaa1-narrative-agent-workspace-view-selector="true">
+        <div className="grid grid-cols-3 gap-1.5" role="tablist" aria-label="Narrative Agent workflows">
+          {([
+            ["confirm", "Confirm & complete", selectedCharacterRecommendations.length, "Confirmations and missing information"],
+            ["compare", "Compare agents", rows.length, "Identity, occurrence and continuity"],
+            ["function", "Narrative function", selectedRow?.scenePresence.length || 0, "Role, relevance and interpretation"],
+          ] as const).map(([id, label, count, description]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeWorkspaceView === id}
+              onClick={() => {
+                setActiveWorkspaceView(id);
+                setActiveWorkspaceTool(id === "confirm" ? "next" : id === "compare" ? "visual" : "role");
+              }}
+              className={`min-w-0 rounded border px-2 py-2 text-left transition-colors ${activeWorkspaceView === id
+                ? "border-cyan-500/60 bg-cyan-500/10"
+                : "border-white/8 bg-[#151515] hover:border-white/20 hover:bg-white/[0.025]"}`}
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="truncate text-[10px] font-medium text-slate-200">{label}</span>
+                <span className="text-[9px] tabular-nums text-slate-400">{count}</span>
+              </span>
+              <span className="mt-1 block truncate text-[8px] text-slate-500">{description}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <nav className="order-3 flex min-h-9 items-stretch gap-px overflow-x-auto border-b border-white/8 bg-[#111] px-2 pt-1" aria-label="Active Narrative Agent workflow tools" data-vaa1-character-workspace-module-rail="true">
+        {(activeWorkspaceView === "confirm"
+          ? [["next", "Next work"], ["evidence", "Evidence map"], ["analysis", "Analyst actions"]]
+          : activeWorkspaceView === "compare"
+            ? [["visual", "Visual comparison"], ["memory", "Matching memory"]]
+            : [["role", "Narrative role"], ["metrics", "Significance & relevance"]]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveWorkspaceTool(id as typeof activeWorkspaceTool)}
+            className={`whitespace-nowrap border-b-2 px-3 py-2 text-[9px] font-medium uppercase tracking-[0.08em] ${activeWorkspaceTool === id ? "border-cyan-400 text-cyan-100" : "border-transparent text-slate-500 hover:text-slate-300"}`}
+          >
+            {label}
+          </button>
+        ))}
+        <button type="button" onClick={() => openPanel("MeaningPlot", videoId ? { videoId } : {})} className="ml-auto whitespace-nowrap px-3 py-2 text-[9px] text-slate-500 hover:text-slate-300">Plot map ↗</button>
+      </nav>
+      <PanelDropdownSection
+        title="Character Governance Navigation"
+        summary="Start with one character, then inspect what Datascene knows, what is missing, and what should be confirmed next. Open the associated plot map without leaving this panel's selected character state."
+        sectionId="narrative-agent-governance-navigation"
+        layoutOrder="order-3"
+        quiet
+        bodyOnly
+        hidden
+      >
         <button
           type="button"
-          className="shrink-0 rounded-full border border-white/10 bg-[#101010] px-2 py-1 text-[10px] text-slate-300 hover:bg-white/5"
+          className="rounded-full border border-white/10 bg-[#101010] px-2 py-1 text-[10px] text-slate-300 hover:bg-white/5"
           onClick={() => openPanel("MeaningPlot", videoId ? { videoId } : {})}
         >
           Open plot map
         </button>
-      </div>
+      </PanelDropdownSection>
 
-      <div className="border-b border-white/8 px-3 py-2">
+      <PanelDropdownSection
+        title="Statistical Interpretation"
+        summary="Native statistical interpretation associated with the selected Narrative Agent evidence."
+        sectionId="narrative-agent-statistical-interpretation"
+        layoutOrder="order-3"
+        quiet
+        bodyOnly
+        hidden
+      >
         <NativeStatisticalInterpretationStrip
           run={analysisData?.nativeStatisticalInterpretation}
           panel="narrative_agent"
         />
-      </div>
+      </PanelDropdownSection>
 
       <PanelDropdownSection
-        title="Choose Character"
-        summary="Pick one character to inspect. Everything below follows this selection."
+        title="Selected Narrative Agent"
+        summary="Choose the character who anchors every workflow below."
         count={`${rows.length} profiles`}
         sectionId="narrative-agent-character-selection"
-        layoutOrder="order-1"
+        layoutOrder="order-0"
         quiet
+        bodyOnly
+        hidden={false}
       >
       <div data-vaa1-narrative-agent-single-profile-selector="true">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -4477,9 +4674,33 @@ function NarrativeAgentCharacterPathsHome({
         summary="Compare compact source-linked facial occurrences across several expected Narrative Agent families; drag mistakes between rows and confirm in batches."
         count={`${rows.length} families`}
         sectionId="narrative-agent-visual-cluster-lineups"
-        layoutOrder="order-2"
+        layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "visual"}
       >
+        <div className="grid gap-2 border-b border-white/8 bg-[#181818] p-3 md:grid-cols-[1fr_auto_1fr]" data-vaa1-narrative-agent-comparison-selector="true">
+          <div className="rounded border border-cyan-500/30 bg-cyan-500/5 p-2">
+            <div className="text-[8px] uppercase tracking-[0.12em] text-cyan-300">Primary agent</div>
+            <div className="mt-1 truncate text-[11px] font-medium text-slate-100">{selectedRow?.label || "No agent selected"}</div>
+            <div className="mt-1 text-[9px] text-slate-500">{selectedRow?.manualCount || 0} confirmations · {selectedRow?.scenePresence.length || 0} scenes</div>
+          </div>
+          <div className="self-center text-center text-[9px] uppercase tracking-[0.12em] text-slate-600">versus</div>
+          <label className="rounded border border-white/10 bg-[#151515] p-2">
+            <span className="block text-[8px] uppercase tracking-[0.12em] text-slate-500">Comparison agent</span>
+            <select
+              value={comparisonRow?.key || ""}
+              onChange={(event) => setComparisonAgentKey(event.target.value)}
+              className="mt-1 w-full bg-transparent text-[11px] font-medium text-slate-100 outline-none"
+              aria-label="Comparison Narrative Agent"
+            >
+              {rows.filter((row) => row.key !== selectedRow?.key).map((row) => (
+                <option key={`comparison:${row.key}`} value={row.key}>{row.label}</option>
+              ))}
+            </select>
+            <span className="mt-1 block text-[9px] text-slate-500">{comparisonRow?.manualCount || 0} confirmations · {comparisonRow?.scenePresence.length || 0} scenes</span>
+          </label>
+        </div>
         <NarrativeAgentVisualClusterLineup
           analysisData={analysisData}
           rows={rows}
@@ -4495,8 +4716,10 @@ function NarrativeAgentCharacterPathsHome({
         summary="Ranks this character's source-linked evidence for the current analyst task."
         count={selectedRelevanceSurface ? `${formatNarrativeAgentScore(selectedRelevanceSurface.overallScore)} relevance` : "pending"}
         sectionId="narrative-agent-analytical-metadata"
-        layoutOrder="order-6"
+        layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "metrics"}
       >
         {selectedRelevanceSurface ? (
           <div
@@ -4568,8 +4791,10 @@ function NarrativeAgentCharacterPathsHome({
         summary="Practical checks that would make this character more useful for analysis and matching."
         count={selectedCharacterRecommendations.length || "ready"}
         sectionId="narrative-agent-next-actions"
-        layoutOrder="order-5"
+        layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "next"}
       >
         {selectedCharacterRecommendations.length > 0 ? (
           <div className="divide-y divide-white/8" data-vaa1-narrative-agent-recommendations="true">
@@ -4602,8 +4827,10 @@ function NarrativeAgentCharacterPathsHome({
         summary="Open the working surface needed for the next character-related decision."
         count="workbench"
         sectionId="narrative-agent-analysis-actions"
-        layoutOrder="order-2"
+        layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "analysis"}
       >
         <div
           className="flex flex-wrap gap-x-4 gap-y-2"
@@ -4626,8 +4853,10 @@ function NarrativeAgentCharacterPathsHome({
         summary="Shows whether this character has source-linked visual/audio samples that can support future matching."
         count={selectedIdentityMemory ? "memory linked" : "memory pending"}
         sectionId="narrative-agent-matching-memory"
-        layoutOrder="order-7"
+        layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "memory"}
       >
       <div data-vaa1-narrative-agent-proliferation-provenance="true">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -4778,8 +5007,10 @@ function NarrativeAgentCharacterPathsHome({
         summary="Optional theory views for reading the character. These do not overwrite source evidence or identity labels."
         count={activeNarrativeAgentArchetype.tradition}
         sectionId="narrative-agent-interpretation"
-        layoutOrder="order-4"
+        layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "role"}
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="max-w-3xl text-[10px] leading-relaxed text-[var(--ui-passive-text)]">
@@ -4830,6 +5061,8 @@ function NarrativeAgentCharacterPathsHome({
         sectionId="narrative-agent-character-evidence"
         layoutOrder="order-3"
         quiet
+        bodyOnly
+        hidden={activeWorkspaceTool !== "evidence"}
       >
       <div className="space-y-1.5">
         {rows.length === 0 ? (
@@ -5025,7 +5258,7 @@ function NarrativeAgentCharacterPathsHome({
                 <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="text-[9px] uppercase tracking-[0.12em] text-slate-400">
-                      Agent graph / {activeNarrativeAgentArchetype.tradition}
+                      Agent occurrence timeline / {activeNarrativeAgentArchetype.tradition}
                     </div>
                     <div className="mt-0.5 text-[10px] text-[var(--ui-passive-text)]">
                       {activeNarrativeAgentArchetype.graphDescription}
@@ -5044,6 +5277,7 @@ function NarrativeAgentCharacterPathsHome({
                   ref={graphCanvasRef}
                   className="relative h-48 overflow-hidden rounded border border-slate-900 bg-[#070808]"
                   data-vaa1-narrative-agent-graph-canvas="true"
+                  data-vaa1-narrative-agent-graph-layout="linear-source-time"
                 >
                   <svg
                     className="absolute inset-0 h-full w-full"
@@ -5051,6 +5285,9 @@ function NarrativeAgentCharacterPathsHome({
                     preserveAspectRatio="none"
                     aria-hidden="true"
                   >
+                    {[30, 50, 70, 88].map((lane) => (
+                      <line key={`lane:${lane}`} x1="8" y1={lane} x2="97" y2={lane} stroke="rgba(100,116,139,0.22)" strokeWidth="0.5" />
+                    ))}
                     {selectedGraphModel.edges.map((edge) => {
                       const source = selectedGraphModel.nodes.find((node) => node.id === edge.source);
                       const target = selectedGraphModel.nodes.find((node) => node.id === edge.target);
@@ -5062,8 +5299,9 @@ function NarrativeAgentCharacterPathsHome({
                           y1={source.y}
                           x2={target.x}
                           y2={target.y}
-                          stroke="rgba(34, 211, 238, 0.35)"
-                          strokeWidth="1.2"
+                          stroke="rgba(34, 211, 238, 0.16)"
+                          strokeWidth="0.65"
+                          strokeDasharray="2 2"
                           pointerEvents="stroke"
                           data-vaa1-narrative-agent-graph-edge={edge.kind}
                           data-vaa1-narrative-agent-graph-edge-context-menu="true"
@@ -5073,6 +5311,9 @@ function NarrativeAgentCharacterPathsHome({
                       );
                     })}
                   </svg>
+                  <div className="pointer-events-none absolute inset-y-0 left-1 flex w-14 flex-col justify-around py-8 text-[7px] uppercase tracking-[0.08em] text-slate-600" aria-hidden="true">
+                    <span>source</span><span>scene</span><span>occurrence</span><span>cue</span>
+                  </div>
                   {selectedGraphModel.nodes.map((node) => {
                     const selected = selectedGraphNode?.id === node.id;
                     return (
@@ -5424,6 +5665,10 @@ export default function MasterSchemaPanel({
   const [leafDrafts, setLeafDrafts] = useState<Record<string, LeafAnnotationDraft>>({});
   const [timeInputDrafts, setTimeInputDrafts] = useState<Record<string, string>>({});
   const [leafActionMessage, setLeafActionMessage] = useState("");
+  const [activeEvidenceView, setActiveEvidenceView] = useState<
+    "reliability" | "confirmations" | "profiles" | "visual" | "voice" | "matches" | "candidates" | "annotations"
+  >("reliability");
+  const [activeInterpretationView, setActiveInterpretationView] = useState<"labels" | "statistics">("labels");
   const suppressNextLocalCorrectionRefreshRef = useRef(false);
   const analysisLoadRequestRef = useRef(0);
   const analysisDataRef = useRef<AnalysisData | null>(null);
@@ -6181,8 +6426,23 @@ export default function MasterSchemaPanel({
             ) : null}
             {category === "Identification" && (
               <>
+                <PanelDropdownSection
+                  title="Recognition & Continuity"
+                  summary="Find, compare, and connect visual, voice, transcript, scene, and movement occurrences."
+                  count={(analysisData?.narrativeAgentContinuity?.occurrences || []).length}
+                  sectionId="narrative-agent-family-recognition"
+                  defaultOpen={false}
+                  quiet
+                >
                 {analysisData?.projectId ? (
-                  <div className="px-3">
+                  <PanelDropdownSection
+                    title="Narrative Agent Continuity"
+                    summary="Review source-linked visual, audio, transcript, scene-presence, and movement occurrences for one governed Narrative Agent."
+                    count={governedNarrativeAgentLabels(analysisData).length}
+                    sectionId="narrative-agent-continuity"
+                    defaultOpen={false}
+                    quiet
+                  >
                     <NarrativeAgentContinuityWorkbench
                       projectId={analysisData.projectId}
                       analysisId={videoId}
@@ -6212,8 +6472,17 @@ export default function MasterSchemaPanel({
                         }),
                       ]}
                     />
-                  </div>
+                  </PanelDropdownSection>
                 ) : null}
+                </PanelDropdownSection>
+                <PanelDropdownSection
+                  title="Character Workspace"
+                  summary="Select one Narrative Agent, inspect its graph, profile, memory, and recommended work."
+                  count={governedNarrativeAgentLabels(analysisData).length}
+                  sectionId="narrative-agent-family-workspace"
+                  defaultOpen={false}
+                  quiet
+                >
                 <NarrativeAgentCharacterPathsHome
                   analysisData={analysisData}
                   canonicalClaims={canonicalClaims}
@@ -6225,15 +6494,94 @@ export default function MasterSchemaPanel({
                   onCommitVisualLineup={commitNarrativeAgentVisualLineup}
                   onGovernVisualFamilies={commitNarrativeAgentFamilyGovernance}
                 />
+                </PanelDropdownSection>
+                <PanelDropdownSection
+                  title="Interpretation & Assessment"
+                  summary="Review interpretive labels, lenses, measurements, significance, and relevance without changing identity authority."
+                  sectionId="narrative-agent-family-interpretation"
+                  defaultOpen={false}
+                  quiet
+                >
+                  <div className="overflow-hidden rounded border border-white/8 bg-[#171717]" data-vaa1-interpretation-workbench="true">
+                    <nav className="flex border-b border-white/8 bg-[#111] px-2 pt-1" aria-label="Interpretation workbench modules">
+                      {([[
+                        "labels", "Interpretive labels",
+                      ], [
+                        "statistics", "Statistical reading",
+                      ]] as const).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setActiveInterpretationView(id)}
+                          className={`border-b-2 px-3 py-2 text-[9px] font-medium uppercase tracking-[0.08em] ${activeInterpretationView === id ? "border-cyan-400 text-cyan-100" : "border-transparent text-slate-500 hover:text-slate-300"}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </nav>
+                    <div className="max-h-[62vh] overflow-y-auto p-3">
+                      {activeInterpretationView === "labels" ? (
+                        <SecondOrderLabelReviewTray plan={analysisData?.secondOrderLabelProliferation} />
+                      ) : (
+                        <NativeStatisticalInterpretationStrip
+                          run={analysisData?.nativeStatisticalInterpretation}
+                          panel="narrative_agent"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </PanelDropdownSection>
               </>
             )}
+            <PanelDropdownSection
+              title={category === "Identification" ? "Evidence & Decisions" : `${manualCategoryDisplayLabel(category || "Notes")} Records`}
+              summary={category === "Identification"
+                ? "Inspect reliability, confirmations, governed profiles, occurrences, candidates, and source annotations."
+                : "Inspect computed evidence, candidate labels, and source-anchored analyst annotations."}
+              count={totalAnnotations}
+              sectionId={category === "Identification" ? "narrative-agent-family-evidence" : undefined}
+              defaultOpen={false}
+              quiet={category === "Identification"}
+            >
+            <div className={category === "Identification" ? "max-h-[66vh] overflow-y-auto rounded border border-white/8 bg-[#181818]" : ""} data-vaa1-evidence-workbench={category === "Identification" ? "true" : undefined}>
             {category === "Identification" ? (
               <>
+                <div className="grid grid-cols-2 gap-1.5 border-b border-white/8 bg-[#1c1c1c] p-2 lg:grid-cols-4" role="tablist" aria-label="Evidence and decision categories" data-vaa1-evidence-category-map="true">
+                  {([
+                    ["reliability", "Reliability", undefined, "Evidence maturity"],
+                    ["confirmations", "Confirmations", totalAnnotations, "Analyst authority"],
+                    ["profiles", "Profiles", governedNarrativeAgentLabels(analysisData).length, "Governed identities"],
+                    ["visual", "Visual occurrences", (analysisData?.masterSchemaResolvedEvidence?.records || []).filter((record: MasterSchemaResolvedEvidenceRecord) => record.category === "identity" && record.maturityRoute === "manual_visual.identity_affirmation").length, "Confirmed appearances"],
+                    ["voice", "Voice & speakers", (analysisData?.masterSchemaResolvedEvidence?.records || []).filter((record: MasterSchemaResolvedEvidenceRecord) => record.category === "speaker_assignment" || record.category === "speaker_audio_profile_candidate" || record.category === "narrative_agent_prosody" || record.category === "audio_source_prosody").length, "Assignments and candidates"],
+                    ["matches", "Suggested matches", Array.isArray(analysisData?.evidenceProliferationMatches) ? analysisData.evidenceProliferationMatches.length : 0, "Matcher proposals"],
+                    ["candidates", "Candidates", identityLedger?.candidates?.length ?? 0, "Identity proposals"],
+                    ["annotations", "Source annotations", totalAnnotations, "Timed analyst records"],
+                  ] as const).map(([id, label, count, description]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeEvidenceView === id}
+                      onClick={() => setActiveEvidenceView(id)}
+                      className={`min-w-0 rounded border px-2 py-2 text-left transition-colors ${activeEvidenceView === id
+                        ? "border-cyan-500/60 bg-cyan-500/10"
+                        : "border-white/8 bg-[#151515] hover:border-white/20 hover:bg-white/[0.025]"}`}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[10px] font-medium text-slate-200">{label}</span>
+                        {count !== undefined ? <span className="text-[9px] tabular-nums text-slate-400">{count}</span> : null}
+                      </span>
+                      <span className="mt-1 block truncate text-[8px] text-slate-500">{description}</span>
+                    </button>
+                  ))}
+                </div>
                 <PanelDropdownSection
                   title="Evidence Reliability"
                   summary="Shows how much evidence is analyst-confirmed, interpreted, triangulated, or still raw."
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "reliability"}
                 >
                   <MatureEvidenceStrip analysisData={analysisData} />
                 </PanelDropdownSection>
@@ -6242,6 +6590,8 @@ export default function MasterSchemaPanel({
                   summary="Shows which confirmed annotations Datascene can trust before wider matching."
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "confirmations"}
                 >
                   <ConfirmationProgramStrip analysisData={analysisData} videoId={videoId} />
                 </PanelDropdownSection>
@@ -6250,6 +6600,8 @@ export default function MasterSchemaPanel({
                   summary="Confirmed or governed character records available to this analysis."
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "profiles"}
                 >
                   <MasterSchemaSubjectStrip analysisData={analysisData} videoId={videoId} />
                 </PanelDropdownSection>
@@ -6263,6 +6615,8 @@ export default function MasterSchemaPanel({
                   ).length}
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "visual"}
                 >
                   <ConfirmedVisualIdentityStrip analysisData={analysisData} videoId={videoId} />
                 </PanelDropdownSection>
@@ -6278,6 +6632,8 @@ export default function MasterSchemaPanel({
                   ).length}
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "voice"}
                 >
                   <SpeakerAssignmentStrip analysisData={analysisData} videoId={videoId} />
                 </PanelDropdownSection>
@@ -6287,6 +6643,8 @@ export default function MasterSchemaPanel({
                   count={Array.isArray(analysisData?.evidenceProliferationMatches) ? analysisData.evidenceProliferationMatches.length : undefined}
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "matches"}
                 >
                   <MatureProliferationMatchStrip
                     matches={analysisData?.evidenceProliferationMatches}
@@ -6309,21 +6667,13 @@ export default function MasterSchemaPanel({
             {category === "Identification" ? (
               <>
                 <PanelDropdownSection
-                  title="Suggested Labels"
-                  summary="Candidate meanings and labels that can be reviewed before becoming mature evidence."
-                  defaultOpen={false}
-                  quiet
-                >
-                  <SecondOrderLabelReviewTray
-                    plan={analysisData?.secondOrderLabelProliferation}
-                  />
-                </PanelDropdownSection>
-                <PanelDropdownSection
                   title="Character Candidates"
                   summary="Possible character identity candidates that can be refreshed and promoted."
                   count={identityLedger?.candidates?.length ?? 0}
                   defaultOpen={false}
                   quiet
+                  bodyOnly
+                  hidden={activeEvidenceView !== "candidates"}
                 >
                   <AutomaticEvidenceSection
                     category={category}
@@ -6374,6 +6724,8 @@ export default function MasterSchemaPanel({
               count={totalAnnotations}
               defaultOpen={false}
               quiet={category === "Identification"}
+              bodyOnly={category === "Identification"}
+              hidden={category === "Identification" && activeEvidenceView !== "annotations"}
             >
             {groupedAnnotations.length === 0 ? (
           <div className="rounded border border-slate-800 bg-slate-950/30 px-3 py-2 text-[11px] text-[var(--ui-passive-text)]">
@@ -6686,6 +7038,8 @@ export default function MasterSchemaPanel({
             ))}
           </div>
             )}
+            </PanelDropdownSection>
+            </div>
             </PanelDropdownSection>
             {leafActionMessage ? (
               <div className="mt-2 rounded border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-[11px] text-emerald-100">

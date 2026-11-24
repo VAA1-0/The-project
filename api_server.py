@@ -11073,6 +11073,8 @@ async def explore_empirical_clusters_endpoint(
         minimum_quality=payload.get("minimum_quality", 0.0),
         minimum_size=payload.get("minimum_size", 0.0),
         adjustments=payload.get("adjustments") if isinstance(payload.get("adjustments"), list) else [],
+        constellation_weights=payload.get("constellation_weights") if isinstance(payload.get("constellation_weights"), dict) else None,
+        preview_thresholds=payload.get("preview_thresholds") if isinstance(payload.get("preview_thresholds"), list) else None,
     )
     result["analysis_id"] = analysis_id
     result["cluster_family"] = payload.get("cluster_family")

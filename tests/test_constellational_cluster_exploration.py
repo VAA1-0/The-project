@@ -91,6 +91,32 @@ class ConstellationalClusterExplorationTest(unittest.TestCase):
         self.assertTrue(all(row["applied"] for row in adjusted["human_adjustments"]))
         self.assertEqual(adjusted["authority"], "candidate_only_until_human_confirmation")
 
+    def test_constellational_affinity_and_threshold_preview_remain_non_writing(self):
+        result = explore_constellational_clusters(
+            [
+                {"id": "walk-a", "embedding": [1, 0], "source_ref": "frame:a", "source_time": 1, "cluster_family": "walk", "constellation": {"track_id": "p1", "scene_id": "s1"}},
+                {"id": "walk-b", "embedding": [0.92, 0.39], "source_ref": "frame:b", "source_time": 2, "cluster_family": "walk", "constellation": {"track_id": "p1", "scene_id": "s1"}},
+                {"id": "run-c", "embedding": [0, 1], "source_ref": "frame:c", "source_time": 50, "cluster_family": "run", "constellation": {"track_id": "p2", "scene_id": "s2"}},
+            ],
+            cosine_distance_threshold=0.1,
+            preview_thresholds=[0.05, 0.5],
+        )
+        self.assertEqual(result["motor_declaration"]["embedding_required"], True)
+        self.assertEqual(result["motor_declaration"]["version"], "1.1.0")
+        self.assertEqual(len(result["threshold_previews"]), 2)
+        self.assertTrue(all(row["write_effect"] == "none_preview_only" for row in result["threshold_previews"]))
+        self.assertTrue(any(cluster["member_count"] == 2 for cluster in result["clusters"]))
+        self.assertIn("boundary_members", result["clusters"][0])
+
+    def test_missing_embedding_is_unsupported_not_label_grouped(self):
+        result = explore_constellational_clusters([
+            {"id": "a", "source_ref": "frame:a", "cluster_family": "same-label"},
+            {"id": "b", "source_ref": "frame:b", "cluster_family": "same-label"},
+        ])
+        self.assertEqual(result["status"], "unsupported")
+        self.assertEqual(result["counts"]["clusters"], 0)
+        self.assertEqual(len(result["exclusion_account"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

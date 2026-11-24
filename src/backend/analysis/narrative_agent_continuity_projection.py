@@ -20,6 +20,8 @@ CONSUMERS = (
     "master_schema",
     "data_maturation",
     "search",
+    "evidence_board",
+    "publication",
     "traceback",
     "measurements",
 )
@@ -35,6 +37,45 @@ def _list(value: Any) -> list[Any]:
 
 def _dict(value: Any) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _governed_occurrence(member: Mapping[str, Any]) -> Dict[str, Any]:
+    """Project one identity-governed occurrence without promoting technical tracks."""
+    modality = _text(member.get("evidence_modality") or "visual")
+    track_ref = _text(member.get("supporting_track_ref"))
+    audio_ref = _text(member.get("supporting_audio_ref"))
+    return {
+        "schema": "vaa1.governed_narrative_agent_occurrence.v1",
+        "occurrence_id": _text(member.get("occurrence_id")),
+        "analysis_id": _text(member.get("analysis_id")),
+        "narrative_agent": {
+            "key": _text(member.get("narrative_agent_key")),
+            "label": _text(member.get("narrative_agent_label")),
+        },
+        "source": {
+            "interval": copy.deepcopy(member.get("source_interval")),
+            "geometry": copy.deepcopy(member.get("source_geometry")),
+            "scene_id": _text(member.get("scene_id")),
+            "transcript_text": _text(member.get("transcript_text")),
+        },
+        "evidence": {
+            "modality": modality,
+            "visual_identity_confirmed": modality == "visual",
+            "speaker_assignment_confirmed": modality in {"audio", "transcript_audio"},
+            "traceback_refs": copy.deepcopy(_list(member.get("traceback_refs"))),
+        },
+        "governance": {
+            "authority": _text(member.get("authority")),
+            "membership_state": _text(member.get("membership_state")),
+            "identity_authority": "narrative_agent_confirmation",
+        },
+        "technical_provenance": {
+            "visual_track_ref": track_ref or None,
+            "audio_track_or_speaker_ref": audio_ref or None,
+            "identity_authority": False,
+            "purpose": "source_traceback_and_measurement_only",
+        },
+    }
 
 
 def _all_occurrences(inventory: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
@@ -975,6 +1016,7 @@ def build_continuity_projection_envelope(
     if missing_ids:
         raise ValueError("Continuity projection references occurrences absent from the inventory")
     members = [occurrences[occurrence_id] for occurrence_id in member_ids]
+    governed_occurrences = [_governed_occurrence(member) for member in members]
     selected = inventory.get("selected_agent") if isinstance(inventory.get("selected_agent"), dict) else {}
     selected_key = _text(selected.get("narrative_agent_key"))
     if any(_text(member.get("narrative_agent_key")) != selected_key for member in members):
@@ -1018,6 +1060,7 @@ def build_continuity_projection_envelope(
         "member_occurrence_ids": member_ids,
         "automatic_mature_occurrence_ids": sorted(auto_mature_ids - excluded_or_deferred),
         "members": members,
+        "governed_occurrences": governed_occurrences,
         "excluded_occurrence_ids": projection["excluded_occurrence_ids"],
         "deferred_occurrence_ids": projection["deferred_occurrence_ids"],
         "authority": authority,
@@ -1079,6 +1122,7 @@ def build_continuity_projection_envelope(
             "maturity": maturity,
             "continuity_claim": canonical["continuity_claim"],
             "member_occurrence_ids": list(member_ids),
+            "governed_occurrences": copy.deepcopy(governed_occurrences),
             "source_navigation": [
                 {
                     "occurrence_id": member["occurrence_id"],

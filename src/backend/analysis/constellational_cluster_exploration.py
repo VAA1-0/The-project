@@ -9,10 +9,11 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import math
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 
 SCHEMA = "vaa1.constellational_cluster_exploration.v1"
+MOTOR_VERSION = "1.1.0"
 PIPELINE = [
     "sampling",
     "detection",
@@ -143,12 +144,100 @@ def cosine_distance(left: List[float], right: List[float]) -> float:
     return max(0.0, min(2.0, 1.0 - sum(a * b for a, b in zip(left, right))))
 
 
+DEFAULT_CONSTELLATION_WEIGHTS: Dict[str, float] = {
+    "source_time_adjacency": 0.12,
+    "track_continuity": 0.18,
+    "scene_membership": 0.10,
+    "shot_membership": 0.08,
+    "copresence": 0.08,
+    "confirmed_identity": 0.18,
+    "pose_movement": 0.08,
+    "dialogue_speaker": 0.08,
+    "audio_environment": 0.04,
+    "object_participation": 0.06,
+}
+
+
+def _tokens(value: Any) -> set[str]:
+    if isinstance(value, (list, tuple, set)):
+        return {str(item).strip() for item in value if str(item).strip()}
+    if value is None or value == "":
+        return set()
+    return {str(value).strip()}
+
+
+def _interval(row: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    value = row.get("source_time")
+    if isinstance(value, dict):
+        start = _number(value.get("start", value.get("start_seconds")), math.nan)
+        end = _number(value.get("end", value.get("end_seconds", start)), math.nan)
+    elif isinstance(value, (list, tuple)) and value:
+        start = _number(value[0], math.nan)
+        end = _number(value[1] if len(value) > 1 else value[0], math.nan)
+    else:
+        start = end = _number(value, math.nan)
+    if not math.isfinite(start) or not math.isfinite(end):
+        return None
+    return (min(start, end), max(start, end))
+
+
+def _shared(left: Dict[str, Any], right: Dict[str, Any], key: str) -> Optional[float]:
+    left_values = _tokens(left.get("constellation", {}).get(key))
+    right_values = _tokens(right.get("constellation", {}).get(key))
+    if not left_values or not right_values:
+        return None
+    return 1.0 if left_values & right_values else 0.0
+
+
+def _constellation_affinity(left: Dict[str, Any], right: Dict[str, Any], weights: Dict[str, float]) -> Dict[str, Any]:
+    signals: Dict[str, float] = {}
+    left_interval, right_interval = _interval(left), _interval(right)
+    if left_interval and right_interval:
+        gap = max(0.0, max(left_interval[0], right_interval[0]) - min(left_interval[1], right_interval[1]))
+        signals["source_time_adjacency"] = max(0.0, 1.0 - gap / 30.0)
+    key_map = {
+        "track_continuity": "track_id",
+        "scene_membership": "scene_id",
+        "shot_membership": "shot_id",
+        "copresence": "copresence_ids",
+        "confirmed_identity": "confirmed_identity_id",
+        "pose_movement": "pose_movement_ids",
+        "dialogue_speaker": "dialogue_speaker_ids",
+        "audio_environment": "audio_environment_ids",
+        "object_participation": "object_ids",
+    }
+    for signal, key in key_map.items():
+        value = _shared(left, right, key)
+        if value is not None:
+            signals[signal] = value
+    available_weight = sum(weights.get(key, 0.0) for key in signals)
+    affinity = (
+        sum(weights.get(key, 0.0) * value for key, value in signals.items()) / available_weight
+        if available_weight > 0 else None
+    )
+    return {"affinity": affinity, "signals": signals, "available_weight": round(available_weight, 6)}
+
+
+def _pair_distance(left: Dict[str, Any], right: Dict[str, Any], weights: Dict[str, float]) -> float:
+    measured = cosine_distance(left["embedding"], right["embedding"])
+    constellation = _constellation_affinity(left, right, weights)
+    affinity = constellation["affinity"]
+    # Embeddings remain the motor. Constellational evidence can refine affinity,
+    # but cannot manufacture a cluster when a measured representation is absent.
+    return measured if affinity is None else max(0.0, min(2.0, 0.8 * measured + 0.2 * (1.0 - affinity)))
+
+
 def _stable_id(prefix: str, value: Any) -> str:
     digest = sha256(json.dumps(value, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
     return f"{prefix}:{digest}"
 
 
-def _components(rows: List[Dict[str, Any]], threshold: float) -> List[List[Dict[str, Any]]]:
+def _components(
+    rows: List[Dict[str, Any]],
+    threshold: float,
+    distance: Optional[Callable[[Dict[str, Any], Dict[str, Any]], float]] = None,
+) -> List[List[Dict[str, Any]]]:
+    pair_distance = distance or (lambda left, right: cosine_distance(left["embedding"], right["embedding"]))
     unseen = set(range(len(rows)))
     groups: List[List[Dict[str, Any]]] = []
     while unseen:
@@ -160,7 +249,7 @@ def _components(rows: List[Dict[str, Any]], threshold: float) -> List[List[Dict[
             current = stack.pop()
             linked = [
                 index for index in sorted(unseen)
-                if cosine_distance(rows[current]["embedding"], rows[index]["embedding"]) <= threshold
+                if pair_distance(rows[current], rows[index]) <= threshold
             ]
             for index in linked:
                 unseen.remove(index)
@@ -188,11 +277,17 @@ def explore_constellational_clusters(
     minimum_quality: float = 0.0,
     minimum_size: float = 0.0,
     adjustments: Optional[List[Dict[str, Any]]] = None,
+    constellation_weights: Optional[Dict[str, float]] = None,
+    preview_thresholds: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
     """Aggregate source-linked embeddings into transparent review candidates."""
     threshold = max(0.0, min(2.0, _number(cosine_distance_threshold, 0.25)))
     quality_gate = max(0.0, min(1.0, _number(minimum_quality)))
     size_gate = max(0.0, _number(minimum_size))
+    weights = {
+        key: max(0.0, _number((constellation_weights or {}).get(key), default))
+        for key, default in DEFAULT_CONSTELLATION_WEIGHTS.items()
+    }
     accepted: List[Dict[str, Any]] = []
     rejected: List[Dict[str, Any]] = []
     for index, raw in enumerate(samples):
@@ -221,6 +316,7 @@ def explore_constellational_clusters(
                 "thumbnail" if row.get("thumbnail_ref") or row.get("crop_ref") else None
             ),
             "landmarks": row.get("landmarks") or [],
+            "constellation": row.get("constellation") if isinstance(row.get("constellation"), dict) else {},
             "quality": quality,
             "size": size,
             "embedding": embedding,
@@ -231,7 +327,8 @@ def explore_constellational_clusters(
             accepted.append(normalized)
 
     clusters = []
-    for members in _components(accepted, threshold) if accepted else []:
+    distance = lambda left, right: _pair_distance(left, right, weights)
+    for members in _components(accepted, threshold, distance) if accepted else []:
         ranked = _rank_cluster(members)
         member_ids = [row["sample_id"] for row in ranked]
         labels: Dict[str, int] = {}
@@ -253,6 +350,11 @@ def explore_constellational_clusters(
                 "total": len(ranked),
             },
             "members": ranked,
+            "boundary_members": [ranked[-1]],
+            "contradictory_members": [
+                row for row in ranked
+                if row.get("cluster_family") != max(labels, key=labels.get)
+            ] if labels else [],
             "review_state": "candidate",
         })
 
@@ -289,6 +391,22 @@ def explore_constellational_clusters(
             applied = True
         adjustment_log.append({**adjustment, "applied": applied})
 
+    threshold_previews = []
+    baseline_sets = {frozenset(row["sample_id"] for row in cluster["members"]) for cluster in clusters}
+    for candidate in preview_thresholds or []:
+        candidate_threshold = max(0.0, min(2.0, _number(candidate, threshold)))
+        preview_groups = _components(accepted, candidate_threshold, distance) if accepted else []
+        preview_sets = {frozenset(row["sample_id"] for row in group) for group in preview_groups}
+        threshold_previews.append({
+            "threshold": candidate_threshold,
+            "cluster_count": len(preview_groups),
+            "changed_memberships": len(baseline_sets.symmetric_difference(preview_sets)),
+            "effect": "merge" if len(preview_groups) < len(clusters) else "split" if len(preview_groups) > len(clusters) else "stable_or_reassigned",
+            "write_effect": "none_preview_only",
+        })
+
+    unsupported = [row for row in rejected if "missing_or_invalid_embedding" in row.get("reasons", [])]
+
     return {
         "schema": SCHEMA,
         "datascene_regime": "Mature Data Proliferation",
@@ -301,18 +419,30 @@ def explore_constellational_clusters(
             "master_schema",
         ],
         "canonical_decision_sink": "proliferation_decisions",
-        "status": "reviewable_candidates" if clusters else "no_reviewable_clusters",
+        "status": "reviewable_candidates" if clusters else "unsupported" if unsupported else "no_reviewable_clusters",
         "authority": "candidate_only_until_human_confirmation",
         "pipeline": PIPELINE,
         "parameters": {
             "cosine_distance_threshold": threshold,
             "minimum_quality": quality_gate,
             "minimum_size": size_gate,
+            "constellation_weights": weights,
         },
         "counts": {"input": len(accepted) + len(rejected), "accepted": len(accepted), "rejected": len(rejected), "clusters": len(clusters)},
         "clusters": clusters,
         "rejected_samples": rejected,
         "human_adjustments": adjustment_log,
+        "threshold_previews": threshold_previews,
+        "motor_declaration": {
+            "name": "measured_embedding_with_constellational_affinity",
+            "version": MOTOR_VERSION,
+            "embedding_required": True,
+            "distance_method": "cosine_distance_blended_with_available_constellation_affinity",
+            "embedding_weight": 0.8,
+            "constellation_weight": 0.2,
+            "missingness_policy": "unsupported_without_measured_embedding; absent_constellation_features_are_not_negative_evidence",
+        },
+        "exclusion_account": rejected,
         "preview_contract": {
             "source_linked_only": True,
             "panel_local_copies_forbidden": True,

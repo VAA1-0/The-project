@@ -62,6 +62,102 @@ The first delivery target is human pose/action/movement because it is a direct
 Behavioural Forensics prerequisite. The same shell then expands to eligible
 visual, audio and textual families without flattening their evidence contracts.
 
+#### Bounded motor foundation delivered — 24 November 2026
+
+The existing non-writing empirical-cluster endpoint now runs a declared
+`measured_embedding_with_constellational_affinity` motor (version `1.1.0`).
+Measured embeddings remain mandatory. Available source-time, track, scene,
+shot, co-presence, confirmed-identity, pose/movement, dialogue/speaker, acoustic
+environment and object-participation signals may refine pair affinity; absent
+constellation fields are not interpreted as negative evidence. Label spelling
+never substitutes for an embedding, and a family with no measured embeddings
+returns `unsupported`.
+
+The preview now exposes motor/version/missingness/weight declarations,
+representative and boundary members, contradictory members, explicit
+exclusions, and non-writing threshold merge/split effects. Automatic groups
+remain candidates and the endpoint still has no canonical write effect.
+
+This is a reusable backend foundation, not completion of the remaining slice.
+Still open are:
+
+- lineup-owned sample adapters for each eligible visual, audio and textual
+  family, beginning with source-timed human pose/action/movement evidence;
+- the pose provider, governed keypoint artifact and optional Video overlay;
+- rendered panel-local threshold, merge/split and downstream-impact review;
+- canonical analyst-confirmation persistence, reopen/export and targeted
+  invalidation through the existing decision boundary; and
+- held-out and representative-media evidence of separation, abstention and
+  confirmation economy.
+
+Focused automated receipt: 17 tests passed across constellational exploration,
+body movement, video comparison and corpus comparison in `vaa1_core`.
+
+#### Manual-use evidence recorded — 24 November 2026
+
+The analyst reports having used the existing tool for recognition work. This is
+real qualitative manual-use evidence and corrects the earlier implication that
+the workbench had not been used manually at all. The session did not leave a
+structured acceptance receipt covering source material, exercised families,
+actions, expected/observed results, save/reopen, source return or consumer
+parity. It therefore supports usability and practical-recognition evidence but
+does not yet close the rendered/manual acceptance gates below.
+
+Continuation is ordered by current consumer reach rather than by taxonomy
+order. First connect the common source-linked empirical-sample and candidate
+subcluster envelope to governed Narrative Agent occurrences, speaker/voice
+turns, object tracks and body-movement measurements. These units already feed
+the largest set of Video, Audio, Transcript, Narrative Agent, Meaning/Plot,
+Master Schema, Data Maturation, Search, StatsKit, Evidence Board and reporting
+consumers. Pose/keypoint evidence remains the next new producer, but it should
+extend this shared envelope rather than create a separate clustering path.
+
+#### Narrative Agent panel continuation after shared-graph delivery — 24 November 2026
+
+The bounded Narrative Agent panel delivery now includes four initially closed
+workflow families; an initially closed Continuity subdropdown; governed visual,
+voice, transcript, scene-presence and movement occurrences; one selected-agent
+workflow; graph-local switching across the known governed Narrative Agent list;
+and direct reuse of the operational Meaning Knowledge Graph workspace. The old
+parallel Narrative Agent SVG graph has been removed. Nodes and edges retain the
+Meaning Network source, traceback, correction and review sheets, and exact
+normalized identity matching prevents a partial label from silently opening a
+different agent.
+
+This closes the bounded implementation slice, but does not close the complete
+Narrative Agent release programme. Carry the following work explicitly:
+
+1. **Multi-agent rendered acceptance.** Exercise several governed Narrative
+   Agents through selection, graph hydration, source return, node and edge
+   update, save, refresh, analysis switch and reopen. Record the tested agents,
+   sources and expected/observed results; qualitative prior recognition use is
+   not a substitute for this structured receipt.
+2. **Family-wide operational narrative lenses.** Complete and verify local,
+   source-linked framework readings for the supported Narrative Agent families.
+   Keep hypotheses candidate-grade until analyst confirmation and retain the
+   same graph, evidence-card and correction language used by Meaning/Plot.
+3. **Coverage anomaly and calibration workbench.** Deliver the governed
+   scene/source-time/speech/visual/relation/evidence-node coverage probe and the
+   reproducible false-join, fragmentation, missed-association, duplicate-track,
+   scene-boundary and unsupported-continuity calibration workflow registered in
+   sections 2.0 and 2.1 below.
+4. **Reporter Agent outputs.** Generate agent, scene, lens and mature-data prose
+   with explicit mature/candidate/conflict/missing separation and paragraph-level
+   traceback to source evidence.
+5. **Stage 9 cross-consumer release audit.** Recheck Meaning Knowledge and
+   Narrative Agent graphs/lenses, evidence clustering, Mature Data
+   Proliferation, correction/invalidation, runtime hydration and publication
+   before declaring the full Narrative Agent programme release-qualified.
+6. **Runtime-governance regression cleanup.** Resolve the currently failing
+   saved-analysis catalogue recovery contract and the reference analytical
+   disclosure contract. These failures are outside the focused Narrative Agent
+   test set, but remain part of a clean repository release gate.
+
+Focused receipts at registration time: 21 Narrative Agent frontend contract
+tests and 18 Narrative Agent continuity/constellational backend tests pass.
+TypeScript and diff-integrity checks pass. The two named broader runtime tests
+remain open and must not be represented as accepted.
+
 ## Current status quo — 2026-10-21
 
 This section is the current status authority for the General Sprint Regime. The

@@ -79,8 +79,16 @@ def test_artifact_owned_audio_confirmation_is_saved_and_inventory_visible(monkey
     assert result["continuity_projection"]["canonical_collection"]["maturity"] == "mature_governed_agent_track"
     assert set(result["continuity_projection"]["consumer_views"]) == {
         "video", "audio", "transcript", "narrative_agent", "meaning_plot",
-        "master_schema", "data_maturation", "search", "traceback", "measurements",
+        "master_schema", "data_maturation", "search", "evidence_board",
+        "publication", "traceback", "measurements",
     }
+    governed = result["continuity_projection"]["canonical_collection"]["governed_occurrences"]
+    assert governed[0]["schema"] == "vaa1.governed_narrative_agent_occurrence.v1"
+    assert governed[0]["evidence"]["speaker_assignment_confirmed"] is True
+    assert governed[0]["technical_provenance"]["audio_track_or_speaker_ref"] == "speaker:7"
+    assert governed[0]["technical_provenance"]["identity_authority"] is False
+    for consumer in ("video", "audio", "transcript", "search", "evidence_board", "publication"):
+        assert result["continuity_projection"]["consumer_views"][consumer]["governed_occurrences"] == governed
     assert "transcript" in result["saloon_doors"]
     graph = result["continuity_projection"]["graph_projection"]
     assert graph["projection_targets"] == ["meaning_knowledge_graph", "narrative_agent_graph"]

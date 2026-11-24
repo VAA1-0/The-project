@@ -12,6 +12,10 @@ const narrativeAgentPanel = readFileSync(
 );
 const api = readFileSync(new URL("../lib/api-service.ts", import.meta.url), "utf8");
 const registry = readFileSync(new URL("../lib/narrative-agent-registry.ts", import.meta.url), "utf8");
+const meaningPlotPanel = readFileSync(
+  new URL("../app/V2components/components/panels/MeaningPlotPanel.tsx", import.meta.url),
+  "utf8",
+);
 
 test("Narrative Agent panel mounts an artifact-bound continuity graph", () => {
   assert.match(narrativeAgentPanel, /category === "Identification"[\s\S]*NarrativeAgentContinuityWorkbench/);
@@ -21,6 +25,68 @@ test("Narrative Agent panel mounts an artifact-bound continuity graph", () => {
   assert.match(workbench, /<section className="mt-3 rounded border border-cyan-900\/40/);
   assert.match(workbench, /Active-video Narrative Agent path/);
   assert.match(workbench, /openVideoAtTime\(row\.analysis_id/);
+});
+
+test("Narrative Agent top-level features are closed disclosure rows", () => {
+  for (const section of [
+    "narrative-agent-continuity",
+    "narrative-agent-governance-navigation",
+    "narrative-agent-statistical-interpretation",
+  ]) {
+    assert.match(
+      narrativeAgentPanel,
+      new RegExp(`sectionId="${section}"[\\s\\S]*?quiet`),
+      `${section} must use the shared quiet disclosure primitive`,
+    );
+  }
+  assert.match(
+    narrativeAgentPanel,
+    /sectionId="narrative-agent-continuity"[\s\S]*defaultOpen=\{false\}[\s\S]*NarrativeAgentContinuityWorkbench/,
+    "the continuity workbench must start collapsed",
+  );
+  assert.doesNotMatch(
+    narrativeAgentPanel,
+    /sectionId="narrative-agent-continuity"[\s\S]{0,220}?bodyOnly/,
+    "the continuity workbench must remain a collapsible subdropdown",
+  );
+  assert.match(
+    narrativeAgentPanel,
+    /sectionId="narrative-agent-family-recognition"[\s\S]{0,120}?defaultOpen=\{false\}/,
+    "the Recognition & Continuity family must start collapsed",
+  );
+  assert.doesNotMatch(
+    narrativeAgentPanel,
+    /<div className="border-b border-white\/8 px-3 py-2">[\s\S]*NativeStatisticalInterpretationStrip/,
+    "statistical interpretation must not remain an always-visible top block",
+  );
+});
+
+test("selected Narrative Agent exposes an honest at-a-glance profile maturity strip", () => {
+  assert.match(narrativeAgentPanel, /data-vaa1-narrative-agent-profile-maturity="true"/);
+  assert.match(narrativeAgentPanel, /Data profile maturity · evidence coverage, not identity certainty/);
+  for (const dimension of ["profile", "visual", "voice", "continuity", "authority"]) {
+    assert.match(narrativeAgentPanel, new RegExp(`data-vaa1-profile-maturity-dimension=\\{dimension\\.id\\}`));
+  }
+  assert.match(narrativeAgentPanel, /mature[\s\S]*measured[\s\S]*candidate[\s\S]*missing/);
+  assert.match(narrativeAgentPanel, /selectedProfilePopulatedDimensions[\s\S]*selectedProfileMatureDimensions/);
+});
+
+test("Narrative Agent features hydrate beneath exactly four workflow families", () => {
+  const families = [
+    ["narrative-agent-family-workspace", "Character Workspace"],
+    ["narrative-agent-family-recognition", "Recognition & Continuity"],
+    ["narrative-agent-family-evidence", "Evidence & Decisions"],
+    ["narrative-agent-family-interpretation", "Interpretation & Assessment"],
+  ];
+  for (const [sectionId, title] of families.filter(([sectionId]) => sectionId !== "narrative-agent-family-evidence")) {
+    assert.match(narrativeAgentPanel, new RegExp(`title="${title.replace(/[&]/g, "&")}"[\\s\\S]*sectionId="${sectionId}"[\\s\\S]*defaultOpen=\\{false\\}`));
+  }
+  assert.match(narrativeAgentPanel, /title=\{category === "Identification" \? "Evidence & Decisions"[\s\S]*sectionId=\{category === "Identification" \? "narrative-agent-family-evidence"[\s\S]*defaultOpen=\{false\}/);
+  assert.match(
+    narrativeAgentPanel,
+    /sectionId={category === "Identification" \? "narrative-agent-family-evidence"[\s\S]*title="Evidence Reliability"[\s\S]*title="Analyst Confirmations"[\s\S]*title="Known Character Profiles"[\s\S]*title={category === "Identification" \? "Source Annotations"/,
+    "evidence and source-decision children must hydrate inside the fourth family",
+  );
 });
 
 test("analysis scope shows only the active video before an explicit cross-video comparison", () => {
@@ -181,4 +247,32 @@ test("Narrative Agent chooser lists project-wide individual identities and remai
   assert.ok(registry.includes("(?:,|\\s+(?:and|with|versus|vs\\.?)\\s+)"));
   assert.ok(registry.includes("(?:person\\s+)?track"));
   assert.match(registry, /localeCompare\(label[\s\S]*sensitivity: "base"/);
+});
+
+test("Narrative Agent Timeline reuses the operational Meaning Knowledge Graph", () => {
+  assert.match(workbench, /data-vaa1-continuity-module-rail="true"/);
+  assert.match(workbench, /data-vaa1-continuity-active-canvas=\{activeWorkbench\}/);
+  assert.match(workbench, /max-h-\[62vh\] overflow-y-auto/);
+  assert.match(workbench, /setActiveWorkbench\] = useState<[^>]+>\("timeline"\)/);
+  assert.match(workbench, /data-vaa1-governed-occurrence-timeline="true"/);
+  assert.match(workbench, /import MeaningPlotPanel from "\.\/panels\/MeaningPlotPanel"/);
+  assert.match(workbench, /data-vaa1-narrative-agent-uses-meaning-network-workspace="true"/);
+  assert.match(workbench, /data-vaa1-narrative-agent-graph-selector="true"/);
+  assert.match(workbench, /data-vaa1-narrative-agent-graph-known-agent-select="true"/);
+  assert.match(workbench, /aria-label="Change Narrative Agent in graph"/);
+  assert.match(workbench, /availableAgentLabels\.map\(\(label\) => <option key=\{`graph:/);
+  assert.match(workbench, /setAgent\(nextAgent\)[\s\S]*publishAgentSelection\(nextAgent\)/);
+  assert.match(workbench, /<MeaningPlotPanel[\s\S]*videoId=\{analysisId\}[\s\S]*initialMeaningNetworkViewMode="graph"[\s\S]*dedicatedMeaningNetworkPanel[\s\S]*focusNarrativeAgentLabel=\{agent\}/);
+  assert.doesNotMatch(workbench, /data-vaa1-narrative-knowledge-graph-canvas/);
+  assert.doesNotMatch(workbench, /fallbackGraphNodes/);
+  assert.match(meaningPlotPanel, /data-vaa1-meaning-network-dedicated-panel=\{dedicatedMeaningNetworkPanel \? "true" : "false"\}/);
+  assert.match(meaningPlotPanel, /data-vaa1-meaning-network-sheet="true"/);
+  assert.match(meaningPlotPanel, /data-vaa1-meaning-network-sheet-kind=\{meaningNetworkSheet\.kind\}/);
+  assert.match(meaningPlotPanel, /data-vaa1-meaning-network-sheet-source-verify="true"/);
+  assert.match(meaningPlotPanel, /data-vaa1-meaning-network-sheet-edit="true"/);
+  assert.match(meaningPlotPanel, /data-vaa1-meaning-network-sheet-edit-edge="true"/);
+  assert.match(meaningPlotPanel, /!requestedLabel \|\| !isNarrativeAgentMeaningNode\(candidate\)/);
+  assert.match(meaningPlotPanel, /candidateKeys\.some\(\(key\) => key === requestedLabel\)/);
+  assert.match(meaningPlotPanel, /meaningNetworkNarrativeAgentFocusUnresolved/);
+  assert.match(meaningPlotPanel, /setMeaningNetworkSheet\(null\)/);
 });

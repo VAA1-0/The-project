@@ -875,6 +875,9 @@ export interface EmpiricalClusterExplorationResult {
   clusters?: Array<Record<string, unknown>>;
   rejected_samples?: Array<Record<string, unknown>>;
   human_adjustments?: Array<Record<string, unknown>>;
+  threshold_previews?: Array<Record<string, unknown>>;
+  motor_declaration?: Record<string, unknown>;
+  exclusion_account?: Array<Record<string, unknown>>;
 }
 
 export interface ObjectAppearanceMeasurementResult {
