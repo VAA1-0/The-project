@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import {
   apiService,
+  type AiToolsProjectionProposalRecord,
+  type AiToolsProjectionProposal,
   type ManualVisualAnnotation,
   type SecondOrderLabelInstruction,
 } from "@/lib/api-service";
@@ -439,6 +441,7 @@ export default function SceneCardPanel({ videoId: initialVideoId = "" }: { video
   const [saveMessage, setSaveMessage] = useState("");
   const [reportDraftWriting, setReportDraftWriting] = useState(false);
   const [reportDraftMessage, setReportDraftMessage] = useState("");
+  const [projectionRecord, setProjectionRecord] = useState<AiToolsProjectionProposalRecord | null>(null);
   const [measuringSets, setMeasuringSets] = useState(false);
   const [evidenceMenu, setEvidenceMenu] = useState<EvidenceContextMenuState | null>(null);
   const sceneButtonRefs = React.useRef(new Map<string, HTMLButtonElement>());
@@ -492,9 +495,11 @@ export default function SceneCardPanel({ videoId: initialVideoId = "" }: { video
             "source_extraction_metadata_summary",
           ),
         ]);
+        const nextProjections = await apiService.getAiToolsProjectionProposals(selectedVideoId).catch(() => null);
         if (cancelled) return;
         setBundle(nextBundle);
         setMetadataSummary(nextSummary);
+        setProjectionRecord(nextProjections);
         const nextCards = nextBundle?.scene_cards || [];
         const firstSceneId = nextCards[0]?.scene_id || "";
         setSelectedSceneId((previous) =>
@@ -580,6 +585,20 @@ export default function SceneCardPanel({ videoId: initialVideoId = "" }: { video
   const selectedCard = useMemo(() => {
     return cards.find((card) => card.scene_id === selectedSceneId) || cards[0] || null;
   }, [cards, selectedSceneId]);
+
+  const approvedSceneOverlays = useMemo(() => {
+    if (!selectedCard || !projectionRecord) return [];
+    const targets = new Set([
+      selectedCard.scene_id,
+      selectedCard.title,
+      selectedCard.display_title,
+    ].filter(Boolean).map((value) => `scene_card:${value}`));
+    return projectionRecord.projections.filter((projection) =>
+      projection.approved_overlay
+      && projection.maturity === "analyst_approved_overlay"
+      && projection.target_kind === "scene_card"
+      && targets.has(projection.target_ref));
+  }, [projectionRecord, selectedCard]);
 
   const sceneStart = secondsFromMs(selectedCard?.time_interval?.start_ms);
   const sceneEnd = secondsFromMs(selectedCard?.time_interval?.end_ms);
@@ -1130,6 +1149,32 @@ export default function SceneCardPanel({ videoId: initialVideoId = "" }: { video
     eventBus.emit("tracebackOpenRequested", tracebackPayload);
   };
 
+  const viewProjectionTraceback = (projection: AiToolsProjectionProposal) => {
+    const payload = {
+      videoId: selectedVideoId,
+      sourcePanel: "SceneCards",
+      claim_id: projection.projection_id,
+      claim_label: projection.proposed_text,
+      claim_type: "assistant_scene_card_overlay",
+      claim_status: projection.maturity,
+      maturity_level: "analyst_approved_overlay",
+      authority_level: "below_canonical_scene_evidence",
+      authority_source: "assistant_projection_proposals",
+      review_status: projection.decision || "approved_overlay",
+      source_refs: {
+        media_id: selectedVideoId,
+        video_time: sceneStart,
+        time_range: { start: sceneStart, end: sceneEnd },
+        evidence_refs: projection.evidence_refs,
+        lens_refs: projection.lens_refs,
+        cohort_id: projection.cohort_id,
+      },
+      sourceItem: projection,
+    };
+    openPanel("TracebackDrawer", { payload });
+    eventBus.emit("tracebackOpenRequested", payload);
+  };
+
   const saveSceneNote = async () => {
     if (!selectedVideoId || !selectedCard || !noteDraft.trim()) return;
     setSavingNote(true);
@@ -1179,7 +1224,7 @@ export default function SceneCardPanel({ videoId: initialVideoId = "" }: { video
     try {
       const result = await apiService.writeAiAgentSceneCardReportDraft(selectedVideoId);
       setReportDraftMessage(
-        `Report draft written with ${result.scene_count} scene${result.scene_count === 1 ? "" : "s"}. It is now available in Downloads as Scene Card Draft.`,
+        `Report draft written with ${result.scene_count} scene${result.scene_count === 1 ? "" : "s"}${result.approved_overlay_count ? ` and ${result.approved_overlay_count} approved interpretation overlay${result.approved_overlay_count === 1 ? "" : "s"}` : ""}. It is now available in Downloads as Scene Card Draft.`,
       );
     } catch (draftError) {
       setReportDraftMessage(
@@ -1504,6 +1549,12 @@ export default function SceneCardPanel({ videoId: initialVideoId = "" }: { video
                         </div>
                       </details>
                     </>
+                  )}
+                  {approvedSceneOverlays.length > 0 && (
+                    <section className="mt-3 rounded border border-violet-700/50 bg-violet-950/15 px-3 py-2" data-scene-card-approved-overlays="true">
+                      <div className="flex items-center justify-between gap-2"><div className="text-[11px] font-semibold text-violet-200">Analyst-approved interpretation overlay</div><span className="text-[9px] uppercase tracking-wide text-violet-400">noncanonical</span></div>
+                      <div className="mt-2 space-y-2">{approvedSceneOverlays.map((overlay) => <article key={overlay.projection_id} className="border-t border-violet-900/50 pt-2 first:border-t-0 first:pt-0"><p className="text-sm leading-6 text-slate-100">{overlay.proposed_text}</p><div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500"><span>{overlay.evidence_refs.length} evidence refs · {overlay.lens_refs.join(", ") || "lens provenance unavailable"} · source cohort {overlay.cohort_id}</span><button type="button" onClick={() => viewProjectionTraceback(overlay)} className="text-amber-300 hover:text-white">Open traceback</button></div></article>)}</div>
+                    </section>
                   )}
                   <div className="mt-2">
                     <SceneLanguageSFLView

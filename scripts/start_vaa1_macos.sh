@@ -139,9 +139,10 @@ require_command curl
 require_command lsof
 
 if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-  echo "Note: the active virtualenv is not a VAA1 runtime environment and will not be used."
-  echo "VAA1 uses the documented Conda environments: $CORE_ENV and $FACE_ENV."
-  echo "Read docs/vaa1_macos_startup_runbook_2026-05-03.md for the supported startup path."
+  echo "Refusing to start Datascene from an active virtualenv: $VIRTUAL_ENV" >&2
+  echo "Datascene uses the documented Conda environments: $CORE_ENV and $FACE_ENV." >&2
+  echo "Deactivate the virtualenv and read docs/vaa1_macos_startup_runbook_2026-05-03.md." >&2
+  exit 1
 fi
 
 mkdir -p "$CACHE_ROOT/matplotlib" "$CACHE_ROOT/ultralytics" "$CACHE_ROOT/xdg" "$HF_HOME_DIR"
@@ -162,15 +163,21 @@ fi
 
 if [[ "$VERIFY_ENVS" -eq 1 ]]; then
   echo "Verifying $CORE_ENV imports."
-  conda run -n "$CORE_ENV" python -c "import whisper, pandas, cv2, fastapi, uvicorn; print('vaa1_core imports ok')"
+  conda run -n "$CORE_ENV" python -c "import whisper, pandas, cv2, fastapi, uvicorn, pydantic; import api_server; assert pydantic.__version__.startswith('2.'); print('vaa1_core API imports ok')"
   echo "Verifying $FACE_ENV imports."
-  conda run -n "$FACE_ENV" python -c "import deepface, cv2, pandas, pydantic; print('vaa1_face imports ok')"
+  conda run -n "$FACE_ENV" python -c "import deepface, cv2, pandas, pydantic; assert pydantic.__version__.startswith('2.'); print('vaa1_face worker imports ok', deepface.__version__)"
   echo "Verifying $WHISPERX_ENV imports."
   USE_TF=0 conda run -n "$WHISPERX_ENV" python -c "import whisperx, faster_whisper, torch; print('vaa1_whisperx imports ok', torch.__version__)"
 fi
 
 CONDA_BASE="$(conda info --base)"
+FACE_PYTHON="$CONDA_BASE/envs/$FACE_ENV/bin/python"
 WHISPERX_PYTHON="$CONDA_BASE/envs/$WHISPERX_ENV/bin/python"
+
+if [[ ! -x "$FACE_PYTHON" ]]; then
+  echo "Configured face runtime is unavailable: $FACE_PYTHON" >&2
+  exit 1
+fi
 
 if [[ "$FRONTEND_ONLY" -ne 1 ]]; then
   if [[ "$REPLACE_PORTS" -eq 1 ]]; then
@@ -190,6 +197,7 @@ if [[ "$FRONTEND_ONLY" -ne 1 ]]; then
       XDG_CACHE_HOME="$CACHE_ROOT/xdg" \
       HF_HOME="$HF_HOME_DIR" \
       USE_TF=0 \
+      VAA1_FACE_PYTHON="$FACE_PYTHON" \
       VAA1_WHISPERX_PYTHON="$WHISPERX_PYTHON" \
       conda run -n "$CORE_ENV" python -m uvicorn api_server:app --host "$BACKEND_HOST" --port "$BACKEND_PORT"
     ) &

@@ -1,0 +1,718 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "datascene.llm_mcp_bridge.v0.2.schema.json",
+  "title": "Datascene governed LLM, API and MCP bridge",
+  "description": "LLM and transport records remain proposals or provenance. Only analyst-confirmed canonical decisions may create learning projections.",
+  "oneOf": [
+    { "$ref": "#/$defs/trafficRecord" },
+    { "$ref": "#/$defs/assistantSuggestion" },
+    { "$ref": "#/$defs/assistancePlan" },
+    { "$ref": "#/$defs/assistanceGrant" },
+    { "$ref": "#/$defs/assistanceRun" },
+    { "$ref": "#/$defs/assistanceWorkflowResult" },
+    { "$ref": "#/$defs/assistanceSettingsManifest" },
+    { "$ref": "#/$defs/assistantSettings" },
+    { "$ref": "#/$defs/assistantContextBundle" },
+    { "$ref": "#/$defs/evidenceResolution" },
+    { "$ref": "#/$defs/assistantResponse" },
+    { "$ref": "#/$defs/assistantProposedAction" },
+    { "$ref": "#/$defs/userCommunication" },
+    { "$ref": "#/$defs/userCommunicationConsent" },
+    { "$ref": "#/$defs/candidate" },
+    { "$ref": "#/$defs/reviewCohortRecord" },
+    { "$ref": "#/$defs/projectionProposalRecord" },
+    { "$ref": "#/$defs/learningProjection" }
+  ],
+  "$defs": {
+    "nonEmptyString": { "type": "string", "minLength": 1 },
+    "referenceList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/nonEmptyString" }
+    },
+    "effectiveScope": {
+      "type": "object",
+      "required": ["level"],
+      "properties": {
+        "level": {
+          "enum": ["installation", "workspace", "project", "analysis", "source", "selection"]
+        },
+        "workspace_id": { "$ref": "#/$defs/nonEmptyString" },
+        "project_id": { "$ref": "#/$defs/nonEmptyString" },
+        "analysis_id": { "$ref": "#/$defs/nonEmptyString" },
+        "hermeneutic_context_id": { "$ref": "#/$defs/nonEmptyString" },
+        "source_id": { "$ref": "#/$defs/nonEmptyString" },
+        "source_revision": { "$ref": "#/$defs/nonEmptyString" },
+        "start_seconds": { "type": "number", "minimum": 0 },
+        "end_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "permitted_evidence_categories": { "$ref": "#/$defs/referenceList" },
+        "maximum_output_maturity": { "enum": ["proposal", "analyst_confirmed"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "level": { "enum": ["project", "analysis", "source", "selection"] } } },
+          "then": { "required": ["project_id"] }
+        },
+        {
+          "if": { "properties": { "level": { "enum": ["analysis", "source", "selection"] } } },
+          "then": { "required": ["analysis_id", "hermeneutic_context_id"] }
+        },
+        {
+          "if": { "properties": { "level": { "enum": ["source", "selection"] } } },
+          "then": { "required": ["source_id", "source_revision"] }
+        },
+        {
+          "if": { "properties": { "level": { "const": "selection" } } },
+          "then": { "required": ["start_seconds", "end_seconds"] }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "assistanceSettingsManifest": {
+      "type": "object",
+      "required": ["schema", "kind", "default_interface", "sections", "providers", "assistant_roles", "learning_targets", "governance"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistance_settings_manifest" },
+        "default_interface": {
+          "type": "object",
+          "required": ["controls", "advanced_controls_location"],
+          "properties": {
+            "controls": { "const": ["model_choice", "chat_field"] },
+            "advanced_controls_location": { "const": "settings" }
+          },
+          "additionalProperties": false
+        },
+        "sections": {
+          "type": "array",
+          "prefixItems": [
+            { "const": "models" },
+            { "const": "context_and_evidence" },
+            { "const": "network_and_disclosure" },
+            { "const": "cost_and_quality" },
+            { "const": "retention_and_consent" },
+            { "const": "governance_and_learning" },
+            { "const": "audit_and_export" }
+          ],
+          "items": false
+        },
+        "providers": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+        "assistant_roles": { "$ref": "#/$defs/referenceList" },
+        "learning_targets": { "$ref": "#/$defs/referenceList" },
+        "governance": {
+          "type": "object",
+          "required": ["explicit_context_only", "source_links_required", "analyst_confirmation_required", "master_schema_write_from_chat", "raw_traffic_learning_eligible", "raw_communication_learning_eligible"],
+          "properties": {
+            "explicit_context_only": { "const": true },
+            "source_links_required": { "const": true },
+            "analyst_confirmation_required": { "const": true },
+            "master_schema_write_from_chat": { "const": false },
+            "raw_traffic_learning_eligible": { "const": false },
+            "raw_communication_learning_eligible": { "const": false }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantSettings": {
+      "type": "object",
+      "required": ["schema", "scope_id", "preferred_provider_id", "disclosure_mode", "retention", "learning_consent", "cost_limits", "audit", "governance"],
+      "properties": {
+        "schema": { "const": "datascene.assistance_settings.v0.1" },
+        "scope_id": { "$ref": "#/$defs/nonEmptyString" },
+        "preferred_provider_id": { "$ref": "#/$defs/nonEmptyString" },
+        "disclosure_mode": { "enum": ["local_only", "authorize_each_network_turn"] },
+        "retention": { "enum": ["session", "project", "until_withdrawn"] },
+        "learning_consent": { "enum": ["none", "confirmed_decisions_only", "user_needs_with_consent"] },
+        "cost_limits": {
+          "type": "object",
+          "required": ["per_turn", "monthly", "currency"],
+          "properties": { "per_turn": { "type": "number", "minimum": 0 }, "monthly": { "type": "number", "minimum": 0 }, "currency": { "const": "EUR" } },
+          "additionalProperties": false
+        },
+        "audit": {
+          "type": "object",
+          "required": ["retain_receipts", "retain_prompts_with_analysis", "export_enabled"],
+          "properties": { "retain_receipts": { "type": "boolean" }, "retain_prompts_with_analysis": { "type": "boolean" }, "export_enabled": { "type": "boolean" } },
+          "additionalProperties": false
+        },
+        "governance": {
+          "type": "object",
+          "required": ["master_schema_write_from_chat", "raw_traffic_learning_eligible", "confirmed_learning_only"],
+          "properties": { "master_schema_write_from_chat": { "const": false }, "raw_traffic_learning_eligible": { "const": false }, "confirmed_learning_only": { "const": true } },
+          "additionalProperties": false
+        },
+        "updated_at": { "type": "string" },
+        "updated_by": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "assistantContextBundle": {
+      "type": "object",
+      "required": ["schema", "kind", "context_id", "scope", "panel_id", "attachment_refs", "source_revision", "attachment_mode", "follows_panel_navigation", "user_editable"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistant_context_bundle" },
+        "context_id": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "panel_id": { "type": ["string", "null"] },
+        "attachment_refs": { "$ref": "#/$defs/referenceList" },
+        "attachment_records": { "type": "array", "items": { "type": "object" } },
+        "resolved_evidence": { "$ref": "#/$defs/evidenceResolution" },
+        "source_revision": { "type": ["string", "null"] },
+        "attachment_mode": { "const": "explicit" },
+        "follows_panel_navigation": { "const": false },
+        "user_editable": { "const": true }
+      },
+      "additionalProperties": false
+    },
+    "evidenceResolution": {
+      "type": "object",
+      "required": ["schema", "analysis_id", "resolved_records", "refused_records", "resolution_receipt"],
+      "properties": {
+        "schema": { "const": "datascene.assistant_evidence_resolution.v0.1" },
+        "analysis_id": { "type": "string" },
+        "scope": { "type": "object" },
+        "source_revision": { "type": "string" },
+        "resolved_records": { "type": "array", "items": { "type": "object" } },
+        "refused_records": { "type": "array", "items": { "type": "object", "required": ["ref", "reason"] } },
+        "resolution_receipt": {
+          "type": "object",
+          "required": ["resolved_record_count", "scope_widened"],
+          "properties": {
+            "requested_ref_count": { "type": "integer", "minimum": 0 },
+            "resolved_record_count": { "type": "integer", "minimum": 0 },
+            "refused_record_count": { "type": "integer", "minimum": 0 },
+            "scope_widened": { "const": false },
+            "adjacent_records_loaded": { "const": false },
+            "resolver": { "type": "string" },
+            "record_digests": { "$ref": "#/$defs/referenceList" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantResponse": {
+      "type": "object",
+      "required": ["schema", "kind", "response_id", "scope", "model_id", "context_ref", "answer", "evidence_refs", "missing_information", "proposed_action_refs", "provider_invoked", "claim_status", "generated_at", "maturity", "canonical_authority", "master_schema_write_allowed", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistant_response" },
+        "response_id": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "model_id": { "$ref": "#/$defs/nonEmptyString" },
+        "context_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "answer": { "$ref": "#/$defs/nonEmptyString" },
+        "evidence_refs": { "$ref": "#/$defs/referenceList" },
+        "missing_information": { "$ref": "#/$defs/referenceList" },
+        "proposed_action_refs": { "$ref": "#/$defs/referenceList" },
+        "provider_invoked": { "type": "boolean" },
+        "claim_status": { "enum": ["source_supported", "withheld_missing_evidence", "workflow_guidance"] },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "request_summary": { "$ref": "#/$defs/nonEmptyString" },
+        "provider": { "type": "object" },
+        "disclosure_receipt": { "type": "object" },
+        "evidence_resolution_receipt": { "type": "object" },
+        "provider_execution": {
+          "type": "object",
+          "required": ["normalized", "model", "usage", "estimated_cost", "duration_ms"],
+          "properties": {
+            "normalized": { "const": true },
+            "model": { "$ref": "#/$defs/nonEmptyString" },
+            "usage": { "type": "object" },
+            "estimated_cost": { "type": "object" },
+            "duration_ms": { "type": "number", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "maturity": { "enum": ["proposal", "analyst_confirmed", "corroborated_interpretation", "candidate", "rejected"] },
+        "canonical_authority": { "const": false },
+        "master_schema_write_allowed": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "userCommunicationConsent": {
+      "type": "object",
+      "required": ["schema", "consent_id", "analysis_id", "purposes", "consent_status", "retention", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.user_communication_consent.v0.1" },
+        "consent_id": { "$ref": "#/$defs/nonEmptyString" },
+        "analysis_id": { "$ref": "#/$defs/nonEmptyString" },
+        "purposes": { "type": "array", "items": { "enum": ["deliver_requested_assistance", "user_needs_research"] }, "uniqueItems": true },
+        "consent_status": { "enum": ["not_requested", "granted", "declined", "withdrawn"] },
+        "retention": { "enum": ["session", "project", "until_withdrawn"] },
+        "confirmed_by": { "$ref": "#/$defs/nonEmptyString" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "granted_at": { "type": ["string", "null"], "format": "date-time" },
+        "withdrawn_at": { "type": ["string", "null"], "format": "date-time" },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "assistantProposedAction": {
+      "type": "object",
+      "required": ["schema", "kind", "action_id", "scope", "action_type", "target_refs", "summary", "status", "requires_confirmation", "executes_automatically", "master_schema_write_allowed", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistant_proposed_action" },
+        "action_id": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "action_type": { "enum": ["navigate", "search", "collect", "annotate", "correct", "export", "run_workflow"] },
+        "target_refs": { "$ref": "#/$defs/referenceList" },
+        "summary": { "$ref": "#/$defs/nonEmptyString" },
+        "status": { "const": "proposed" },
+        "requires_confirmation": { "const": true },
+        "executes_automatically": { "const": false },
+        "master_schema_write_allowed": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "trafficRecord": {
+      "type": "object",
+      "required": ["schema", "kind", "traffic_id", "correlation_id", "channel", "scope", "provider_id", "destination", "started_at", "completed_at", "duration_ms", "request_digest", "response_state", "disclosed_record_refs", "disclosed_record_digests", "raw_payload_retained", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "traffic_provenance" },
+        "traffic_id": { "$ref": "#/$defs/nonEmptyString" },
+        "correlation_id": { "$ref": "#/$defs/nonEmptyString" },
+        "channel": { "enum": ["internal", "api", "mcp"] },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "provider_id": { "$ref": "#/$defs/nonEmptyString" },
+        "destination": { "enum": ["local", "approved_api", "approved_mcp"] },
+        "started_at": { "$ref": "#/$defs/nonEmptyString" },
+        "completed_at": { "$ref": "#/$defs/nonEmptyString" },
+        "duration_ms": { "type": "number", "minimum": 0 },
+        "request_digest": { "$ref": "#/$defs/nonEmptyString" },
+        "response_digest": { "$ref": "#/$defs/nonEmptyString" },
+        "response_state": { "enum": ["succeeded", "failed", "cancelled", "withheld"] },
+        "candidate_refs": { "$ref": "#/$defs/referenceList" },
+        "disclosed_record_refs": { "$ref": "#/$defs/referenceList" },
+        "disclosed_record_digests": { "$ref": "#/$defs/referenceList" },
+        "failure_code": { "$ref": "#/$defs/nonEmptyString" },
+        "usage": { "type": "object" },
+        "estimated_cost": { "type": "object" },
+        "raw_payload_retained": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "assistanceWorkflowResult": {
+      "type": "object",
+      "required": ["schema", "kind", "result_id", "run_ref", "plan_ref", "grant_ref", "role", "scope", "evidence_refs", "evidence_digests", "output", "output_digest", "completed_at", "state", "maturity", "analyst_review_required", "promotion_eligible", "confirmation_route", "confirmed_write_route", "canonical_authority", "master_schema_write_allowed", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.assistance_workflow_result.v0.1" },
+        "kind": { "const": "assistance_workflow_result" },
+        "result_id": { "$ref": "#/$defs/nonEmptyString" },
+        "run_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "plan_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "grant_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "role": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "evidence_refs": { "$ref": "#/$defs/referenceList" },
+        "evidence_digests": { "$ref": "#/$defs/referenceList" },
+        "output": { "type": "object" },
+        "output_digest": { "$ref": "#/$defs/nonEmptyString" },
+        "completed_at": { "type": "string", "format": "date-time" },
+        "state": { "const": "completed_proposal" },
+        "maturity": { "const": "proposal" },
+        "analyst_review_required": { "const": true },
+        "promotion_eligible": { "type": "boolean" },
+        "confirmation_route": { "const": "assistant_review_card_to_canonical_decision" },
+        "confirmed_write_route": { "const": "canonical_adapter_to_master_schema" },
+        "canonical_authority": { "const": false },
+        "master_schema_write_allowed": { "const": false },
+        "learning_eligible": { "const": false },
+        "idempotency_key": { "$ref": "#/$defs/nonEmptyString" },
+        "correlation_id": { "$ref": "#/$defs/nonEmptyString" },
+        "review_mode": { "enum": ["single", "cohort"] },
+        "review_members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["member_id", "label", "evidence_refs", "proposed_value"],
+            "properties": {
+              "member_id": { "$ref": "#/$defs/nonEmptyString" },
+              "label": { "$ref": "#/$defs/nonEmptyString" },
+              "evidence_refs": { "$ref": "#/$defs/referenceList" },
+              "proposed_value": {}
+            },
+            "additionalProperties": false
+          }
+        },
+        "clustering_alignment": {
+          "type": "object",
+          "required": ["framework", "review_layer", "bulk_decision_supported", "member_exceptions_supported", "decision_semantics"],
+          "properties": {
+            "framework": { "const": "vaa1.constellational_cluster_exploration.v1" },
+            "review_layer": { "enum": ["single_proposal", "corroborated_interpretation"] },
+            "bulk_decision_supported": { "type": "boolean" },
+            "member_exceptions_supported": { "type": "boolean" },
+            "decision_semantics": { "$ref": "#/$defs/referenceList" }
+          },
+          "additionalProperties": false
+        },
+        "review_state": { "enum": ["edited_proposal", "confirmed", "corroborated_interpretation", "candidate", "rejected"] },
+        "member_exceptions": { "$ref": "#/$defs/referenceList" },
+        "confirmed_member_ids": { "$ref": "#/$defs/referenceList" },
+        "canonical_projection_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "revisions": { "type": "array", "items": { "type": "object" } },
+        "edited_by": { "$ref": "#/$defs/nonEmptyString" },
+        "decided_by": { "$ref": "#/$defs/nonEmptyString" },
+        "decided_at": { "type": "string", "format": "date-time" },
+        "rejected_by": { "$ref": "#/$defs/nonEmptyString" },
+        "rejected_at": { "type": "string", "format": "date-time" },
+        "confirmed_by": { "$ref": "#/$defs/nonEmptyString" },
+        "confirmed_at": { "type": "string", "format": "date-time" },
+        "confirmation_appended": { "type": "boolean" }
+        ,"learning_projection_refs": { "$ref": "#/$defs/referenceList" }
+        ,"learning_projection_status": { "enum": ["projected", "not_applicable", "withheld", "consent_not_granted"] }
+        ,"learning_projection_failure": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "assistantSuggestion": {
+      "type": "object",
+      "required": ["schema", "kind", "suggestion_id", "role", "scope", "summary", "evidence_refs", "expected_cost", "quality_implications", "maturity", "executes_automatically", "canonical_authority", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistant_suggestion" },
+        "suggestion_id": { "$ref": "#/$defs/nonEmptyString" },
+        "role": {
+          "enum": [
+            "workflow_cost_quality_optimization",
+            "minimum_sufficient_material",
+            "artifact_knowledge_search_collection",
+            "rephrase_confirmed_finding",
+            "summarize_confirmed_graph",
+            "candidate_for_analyst_review",
+            "governed_report_draft",
+            "significance_relevance_explanation"
+          ]
+        },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "summary": { "$ref": "#/$defs/nonEmptyString" },
+        "evidence_refs": { "$ref": "#/$defs/referenceList" },
+        "expected_cost": { "type": "object" },
+        "quality_implications": { "type": "array", "items": { "$ref": "#/$defs/nonEmptyString" } },
+        "maturity": { "const": "proposal" },
+        "executes_automatically": { "const": false },
+        "canonical_authority": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "assistancePlan": {
+      "type": "object",
+      "required": ["schema", "kind", "plan_id", "suggestion_ref", "role", "scope", "steps", "evidence_refs", "cost_limit", "disclosure_preview", "quality_safeguards", "status", "authorized", "executes_automatically", "canonical_authority", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistance_plan" },
+        "plan_id": { "$ref": "#/$defs/nonEmptyString" },
+        "suggestion_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "role": { "enum": ["workflow_cost_quality_optimization", "minimum_sufficient_material", "artifact_knowledge_search_collection", "rephrase_confirmed_finding", "summarize_confirmed_graph", "candidate_for_analyst_review", "governed_report_draft", "significance_relevance_explanation"] },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonEmptyString" } },
+        "evidence_refs": { "$ref": "#/$defs/referenceList" },
+        "cost_limit": { "type": "object" },
+        "disclosure_preview": {
+          "type": "object",
+          "required": ["destination", "evidence_refs", "requires_separate_authorization"],
+          "properties": {
+            "destination": { "enum": ["local", "approved_api", "approved_mcp"] },
+            "evidence_refs": { "$ref": "#/$defs/referenceList" },
+            "requires_separate_authorization": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "quality_safeguards": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonEmptyString" } },
+        "status": { "const": "preview" },
+        "authorized": { "const": false },
+        "executes_automatically": { "const": false },
+        "canonical_authority": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "assistanceGrant": {
+      "type": "object",
+      "required": ["schema", "kind", "grant_id", "plan_ref", "plan_digest", "scope", "approved_evidence_refs", "approved_cost_limit", "approved_destination", "approved_by", "approved_at", "status", "execution_started", "canonical_authority", "master_schema_write_allowed", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistance_grant" },
+        "grant_id": { "$ref": "#/$defs/nonEmptyString" },
+        "plan_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "plan_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "approved_evidence_refs": { "$ref": "#/$defs/referenceList" },
+        "approved_cost_limit": { "type": "object" },
+        "approved_destination": { "enum": ["local", "approved_api", "approved_mcp"] },
+        "approved_by": { "$ref": "#/$defs/nonEmptyString" },
+        "approved_at": { "type": "string", "format": "date-time" },
+        "status": { "const": "granted" },
+        "execution_started": { "const": false },
+        "canonical_authority": { "const": false },
+        "master_schema_write_allowed": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "assistanceRun": {
+      "type": "object",
+      "required": ["schema", "kind", "run_id", "plan_ref", "plan_digest", "grant_ref", "scope", "entry_point", "idempotency_key", "correlation_id", "provider", "state", "prepared_at", "network_dispatched", "provider_invoked", "output_maturity_ceiling", "master_schema_write_allowed", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "assistance_run" },
+        "run_id": { "$ref": "#/$defs/nonEmptyString" },
+        "plan_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "plan_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "grant_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "entry_point": { "enum": ["internal", "api", "mcp"] },
+        "idempotency_key": { "$ref": "#/$defs/nonEmptyString" },
+        "correlation_id": { "$ref": "#/$defs/nonEmptyString" },
+        "provider": {
+          "type": "object",
+          "required": ["provider_id", "label", "mode", "ready", "network_access", "destinations", "configuration_status"],
+          "properties": {
+            "provider_id": { "$ref": "#/$defs/nonEmptyString" },
+            "label": { "$ref": "#/$defs/nonEmptyString" },
+            "mode": { "enum": ["deterministic_local", "external_api", "mcp"] },
+            "ready": { "const": true },
+            "network_access": { "type": "boolean" },
+            "destinations": { "type": "array", "minItems": 1, "items": { "enum": ["local", "approved_api", "approved_mcp"] } },
+            "configuration_status": { "const": "ready" }
+          },
+          "additionalProperties": false
+        },
+        "state": { "const": "prepared" },
+        "prepared_at": { "type": "string", "format": "date-time" },
+        "network_dispatched": { "const": false },
+        "provider_invoked": { "const": false },
+        "output_maturity_ceiling": { "const": "proposal" },
+        "master_schema_write_allowed": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "userCommunication": {
+      "type": "object",
+      "required": ["schema", "kind", "communication_id", "scope", "question_or_message", "purposes", "consent_status", "retention", "user_accessible", "deletion_supported", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "user_communication" },
+        "communication_id": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "question_or_message": { "$ref": "#/$defs/nonEmptyString" },
+        "purposes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["deliver_requested_assistance", "user_needs_research"] }
+        },
+        "consent_status": { "enum": ["not_requested", "granted", "declined", "withdrawn"] },
+        "retention": { "enum": ["session", "project", "until_withdrawn"] },
+        "user_accessible": { "const": true },
+        "deletion_supported": { "const": true },
+        "learning_eligible": { "const": false },
+        "consent_ref": { "type": ["string", "null"] },
+        "recorded_at": { "type": "string", "format": "date-time" },
+        "turn_ref": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "purposes": { "contains": { "const": "user_needs_research" } } } },
+          "then": { "properties": { "consent_status": { "const": "granted" } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "candidate": {
+      "type": "object",
+      "required": ["schema", "kind", "candidate_id", "scope", "candidate_type", "evidence_refs", "maturity", "canonical_authority", "learning_eligible"],
+      "properties": {
+        "schema": { "const": "datascene.llm_mcp_bridge.v0.2" },
+        "kind": { "const": "llm_candidate" },
+        "candidate_id": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "candidate_type": { "enum": ["observation_proposal", "relation_proposal", "cluster_proposal", "report_draft"] },
+        "evidence_refs": { "$ref": "#/$defs/referenceList" },
+        "canonical_decision_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "maturity": { "const": "proposal" },
+        "canonical_authority": { "const": false },
+        "learning_eligible": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "reviewCohortRecord": {
+      "type": "object",
+      "required": ["schema", "analysis_id", "scope", "cohorts"],
+      "properties": {
+        "schema": { "const": "datascene.assistant_review_cohorts.v0.1" },
+        "analysis_id": { "$ref": "#/$defs/nonEmptyString" },
+        "scope": { "type": "object" },
+        "revision_digest": { "$ref": "#/$defs/nonEmptyString" },
+        "governance": { "type": "object" },
+        "cohorts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["cohort_id", "cluster_key", "clustering_method", "label", "member_count", "members", "evidence_refs", "lens_refs", "target_surfaces", "maturity", "authority_rank", "canonical_authority", "member_exceptions"],
+            "properties": {
+              "cohort_id": { "$ref": "#/$defs/nonEmptyString" },
+              "cluster_key": { "$ref": "#/$defs/nonEmptyString" },
+              "clustering_method": { "$ref": "#/$defs/nonEmptyString" },
+              "label": { "$ref": "#/$defs/nonEmptyString" },
+              "member_count": { "type": "integer", "minimum": 1 },
+              "members": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "evidence_refs": { "$ref": "#/$defs/referenceList" },
+              "lens_refs": { "$ref": "#/$defs/referenceList" },
+              "target_surfaces": { "$ref": "#/$defs/referenceList" },
+              "prosaic_interpretation": { "type": "string" },
+              "maturity": { "enum": ["candidate", "corroborated_interpretation", "analyst_confirmed", "rejected"] },
+              "authority_rank": { "const": "below_analyst_confirmed_above_candidate" },
+              "canonical_authority": { "type": "boolean" },
+              "decision": { "type": ["string", "null"] },
+              "member_exceptions": { "$ref": "#/$defs/referenceList" },
+              "reversible": { "type": "boolean" },
+              "updated_at": { "type": "string" },
+              "decided_by": { "type": "string" },
+              "decided_at": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "projectionProposalRecord": {
+      "type": "object",
+      "required": ["schema", "analysis_id", "projections"],
+      "properties": {
+        "schema": { "const": "datascene.assistant_projection_proposals.v0.1" },
+        "analysis_id": { "$ref": "#/$defs/nonEmptyString" },
+        "revision_digest": { "$ref": "#/$defs/nonEmptyString" },
+        "governance": { "type": "object" },
+        "projections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["projection_id", "cohort_id", "target_ref", "target_kind", "proposed_text", "maturity", "source_cohort_maturity", "evidence_refs", "lens_refs", "approved_overlay", "canonical_authority", "master_schema_write_allowed"],
+            "properties": {
+              "projection_id": { "$ref": "#/$defs/nonEmptyString" },
+              "cohort_id": { "$ref": "#/$defs/nonEmptyString" },
+              "target_ref": { "$ref": "#/$defs/nonEmptyString" },
+              "target_kind": { "enum": ["scene_card", "report"] },
+              "proposed_text": { "$ref": "#/$defs/nonEmptyString" },
+              "maturity": { "enum": ["proposal", "analyst_approved_overlay", "rejected"] },
+              "source_cohort_maturity": { "enum": ["corroborated_interpretation", "analyst_confirmed"] },
+              "evidence_refs": { "$ref": "#/$defs/referenceList" },
+              "lens_refs": { "$ref": "#/$defs/referenceList" },
+              "member_exceptions": { "$ref": "#/$defs/referenceList" },
+              "decision": { "type": ["string", "null"] },
+              "approved_overlay": { "type": "boolean" },
+              "canonical_authority": { "const": false },
+              "master_schema_write_allowed": { "const": false },
+              "reversible": { "type": "boolean" },
+              "created_at": { "type": "string" },
+              "decided_at": { "type": "string" },
+              "decided_by": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "learningProjection": {
+      "type": "object",
+      "required": ["schema", "projection_id", "target", "scope", "canonical_decision_ref", "source_evidence_refs", "approved_by", "eligible", "input_authority", "excluded_input_kinds"],
+      "properties": {
+        "schema": { "const": "datascene.learning_projection.v0.1" },
+        "projection_id": { "$ref": "#/$defs/nonEmptyString" },
+        "target": {
+          "enum": [
+            "detector",
+            "multimodal_node_edge_interaction",
+            "significance_relevance_report",
+            "cost_quality_workflow_optimization",
+            "minimum_sufficient_material_selection",
+            "artifact_knowledge_search_collection",
+            "governed_reporting_significance_relevance_explanation",
+            "user_needs_understanding"
+          ]
+        },
+        "scope": { "$ref": "#/$defs/effectiveScope" },
+        "canonical_decision_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "source_evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "confirmed_data_refs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "consent_refs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "approved_by": { "$ref": "#/$defs/nonEmptyString" },
+        "eligible": { "const": true },
+        "input_authority": { "const": "analyst_confirmed_source_evidence" },
+        "excluded_input_kinds": {
+          "type": "array",
+          "allOf": [
+            { "contains": { "const": "raw_mcp_traffic" } },
+            { "contains": { "const": "raw_api_traffic" } },
+            { "contains": { "const": "model_response" } },
+            { "contains": { "const": "unsupported_deduction" } },
+            { "contains": { "const": "rejected_candidate" } },
+            { "contains": { "const": "unconfirmed_cluster" } }
+          ],
+          "items": {
+            "enum": ["raw_mcp_traffic", "raw_api_traffic", "model_response", "unsupported_deduction", "rejected_candidate", "unconfirmed_cluster"]
+          },
+          "uniqueItems": true
+        },
+        "confirmed_package_digest": { "$ref": "#/$defs/nonEmptyString" },
+        "source_kind": { "const": "confirmed_assistant_workflow_result" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "enum": [
+                  "cost_quality_workflow_optimization",
+                  "minimum_sufficient_material_selection",
+                  "artifact_knowledge_search_collection",
+                  "governed_reporting_significance_relevance_explanation",
+                  "user_needs_understanding"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": ["confirmed_data_refs"],
+            "properties": { "confirmed_data_refs": { "minItems": 1 } }
+          }
+        },
+        {
+          "if": { "properties": { "target": { "const": "user_needs_understanding" } } },
+          "then": {
+            "required": ["consent_refs"],
+            "properties": { "consent_refs": { "minItems": 1 } }
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

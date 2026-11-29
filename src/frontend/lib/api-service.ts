@@ -1235,8 +1235,365 @@ export interface AiAgentFeatureStarterManifest {
     manual_correction_wins: boolean;
     raw_outputs_preserved: boolean;
     strong_copyleft_is_isolated_or_avoided: boolean;
+    llm_traffic_is_not_learning_material: boolean;
+    master_schema_requires_canonical_user_decision: boolean;
+    learning_targets: string[];
+    assistant_roles: string[];
   };
   features: AiAgentFeatureStarter[];
+}
+
+export interface AiToolsAssistantSuggestion {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistant_suggestion";
+  suggestion_id: string;
+  role: string;
+  scope: Record<string, unknown>;
+  summary: string;
+  evidence_refs: string[];
+  expected_cost: Record<string, unknown>;
+  quality_implications: string[];
+  maturity: "proposal" | "analyst_confirmed" | "corroborated_interpretation" | "candidate" | "rejected";
+  executes_automatically: false;
+  canonical_authority: false;
+  learning_eligible: false;
+}
+
+export interface AiToolsAssistantSuggestionRequest {
+  suggestion_id?: string;
+  role: string;
+  scope: Record<string, unknown>;
+  summary: string;
+  evidence_refs?: string[];
+  expected_cost?: Record<string, unknown>;
+  quality_implications?: string[];
+}
+
+export interface AiToolsAssistancePlan {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistance_plan";
+  plan_id: string;
+  suggestion_ref: string;
+  role: string;
+  scope: Record<string, unknown>;
+  steps: string[];
+  evidence_refs: string[];
+  cost_limit: Record<string, unknown>;
+  disclosure_preview: {
+    destination: "local" | "approved_api" | "approved_mcp";
+    evidence_refs: string[];
+    requires_separate_authorization: boolean;
+  };
+  quality_safeguards: string[];
+  status: "preview";
+  authorized: false;
+  executes_automatically: false;
+  canonical_authority: false;
+  learning_eligible: false;
+}
+
+export interface AiToolsAssistantTurnRecord {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistant_turn_record";
+  turn_id: string;
+  analysis_id: string;
+  recorded_at: string;
+  prompt: string;
+  context: Record<string, any>;
+  response: AiToolsAssistantResponse;
+  evidence_refs: string[];
+  canonical_authority: false;
+  master_schema_write_allowed: false;
+  learning_eligible: false;
+  analyst_confirmation_required_for_promotion: true;
+}
+
+export interface AiToolsAssistantConversationRecord {
+  schema: "datascene.assistant_conversation_record.v0.1";
+  analysis_id: string;
+  turns: AiToolsAssistantTurnRecord[];
+}
+
+export interface AiToolsReviewCohortMember {
+  candidate_id: string;
+  label?: string;
+  evidence_refs: string[];
+  lens_refs: string[];
+  target_surfaces: string[];
+  prosaic_interpretation?: string;
+}
+
+export interface AiToolsReviewCohort {
+  cohort_id: string;
+  cluster_key: string;
+  clustering_method: string;
+  label: string;
+  member_count: number;
+  members: AiToolsReviewCohortMember[];
+  evidence_refs: string[];
+  lens_refs: string[];
+  target_surfaces: string[];
+  prosaic_interpretation?: string;
+  maturity: "candidate" | "corroborated_interpretation" | "analyst_confirmed" | "rejected";
+  authority_rank: string;
+  canonical_authority: boolean;
+  decision?: string | null;
+  member_exceptions: string[];
+  reversible?: boolean;
+}
+
+export interface AiToolsReviewCohortRecord {
+  schema: "datascene.assistant_review_cohorts.v0.1";
+  analysis_id: string;
+  scope: Record<string, unknown>;
+  cohorts: AiToolsReviewCohort[];
+  revision_digest?: string;
+}
+
+export interface AiToolsProjectionProposal {
+  projection_id: string;
+  cohort_id: string;
+  target_ref: string;
+  target_kind: "scene_card" | "report";
+  proposed_text: string;
+  maturity: "proposal" | "analyst_approved_overlay" | "rejected";
+  source_cohort_maturity: string;
+  evidence_refs: string[];
+  lens_refs: string[];
+  decision?: string | null;
+  approved_overlay: boolean;
+  canonical_authority: false;
+  master_schema_write_allowed: false;
+}
+
+export interface AiToolsProjectionProposalRecord {
+  schema: "datascene.assistant_projection_proposals.v0.1";
+  analysis_id: string;
+  projections: AiToolsProjectionProposal[];
+  revision_digest?: string;
+}
+
+export interface AiToolsAssistanceGrant {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistance_grant";
+  grant_id: string;
+  plan_ref: string;
+  plan_digest: string;
+  scope: Record<string, unknown>;
+  approved_evidence_refs: string[];
+  approved_cost_limit: Record<string, unknown>;
+  approved_destination: "local" | "approved_api" | "approved_mcp";
+  approved_by: string;
+  approved_at: string;
+  status: "granted";
+  execution_started: false;
+  canonical_authority: false;
+  master_schema_write_allowed: false;
+  learning_eligible: false;
+}
+
+export interface AiToolsAssistanceRun {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistance_run";
+  run_id: string;
+  plan_ref: string;
+  plan_digest: string;
+  grant_ref: string;
+  scope: Record<string, unknown>;
+  entry_point: "internal" | "api" | "mcp";
+  idempotency_key: string;
+  correlation_id: string;
+  provider: AiToolsProviderProfile;
+  state: "prepared";
+  prepared_at: string;
+  network_dispatched: false;
+  provider_invoked: false;
+  output_maturity_ceiling: "proposal";
+  master_schema_write_allowed: false;
+  learning_eligible: false;
+}
+
+export interface AiToolsAssistanceWorkflowResult {
+  schema: "datascene.assistance_workflow_result.v0.1";
+  kind: "assistance_workflow_result";
+  result_id: string;
+  run_ref: string;
+  plan_ref: string;
+  grant_ref: string;
+  role: string;
+  scope: Record<string, unknown>;
+  evidence_refs: string[];
+  evidence_digests: string[];
+  output: Record<string, unknown>;
+  output_digest: string;
+  completed_at: string;
+  state: "completed_proposal";
+  maturity: "proposal";
+  analyst_review_required: true;
+  promotion_eligible: boolean;
+  confirmation_route: "assistant_review_card_to_canonical_decision";
+  confirmed_write_route: "canonical_adapter_to_master_schema";
+  canonical_authority: false;
+  master_schema_write_allowed: false;
+  learning_eligible: false;
+  idempotency_key: string;
+  correlation_id: string;
+  review_mode?: "single" | "cohort";
+  review_members?: Array<{ member_id: string; label: string; evidence_refs: string[]; proposed_value: unknown }>;
+  clustering_alignment?: { framework: string; review_layer: string; bulk_decision_supported: boolean; member_exceptions_supported: boolean; decision_semantics: string[] };
+  review_state?: "edited_proposal" | "corroborated_interpretation" | "candidate" | "rejected" | "confirmed";
+  member_exceptions?: string[];
+  confirmed_member_ids?: string[];
+  canonical_projection_ref?: string;
+  learning_projection_refs?: string[];
+  learning_projection_status?: "projected" | "not_applicable" | "withheld" | "consent_not_granted";
+  learning_projection_failure?: string;
+}
+
+export interface AiToolsLearningProjection {
+  schema: "datascene.learning_projection.v0.1";
+  projection_id: string;
+  target: string;
+  canonical_decision_ref: string;
+  source_evidence_refs: string[];
+  confirmed_data_refs?: string[];
+  confirmed_package_digest?: string;
+  eligible: true;
+}
+
+export interface AiToolsCommunicationConsent {
+  schema: "datascene.user_communication_consent.v0.1";
+  consent_id: string;
+  analysis_id: string;
+  purposes: Array<"deliver_requested_assistance" | "user_needs_research">;
+  consent_status: "not_requested" | "granted" | "declined" | "withdrawn";
+  retention: "session" | "project" | "until_withdrawn";
+  updated_at?: string;
+  learning_eligible: false;
+}
+
+export interface AiToolsProviderProfile {
+  provider_id: string;
+  label: string;
+  mode: "deterministic_local" | "external_api" | "mcp";
+  ready: boolean;
+  network_access: boolean;
+  destinations: Array<"local" | "approved_api" | "approved_mcp">;
+  configuration_status: string;
+  credential_source?: "environment";
+}
+
+export interface AiToolsSettingsManifest {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistance_settings_manifest";
+  default_interface: {
+    controls: ["model_choice", "chat_field"];
+    advanced_controls_location: "settings";
+  };
+  sections: string[];
+  providers: AiToolsProviderProfile[];
+  assistant_roles: string[];
+  learning_targets: string[];
+  governance: {
+    explicit_context_only: true;
+    source_links_required: true;
+    analyst_confirmation_required: true;
+    master_schema_write_from_chat: false;
+    raw_traffic_learning_eligible: false;
+    raw_communication_learning_eligible: false;
+  };
+}
+
+export interface AiToolsAssistantSettings {
+  schema: "datascene.assistance_settings.v0.1";
+  scope_id: string;
+  preferred_provider_id: string;
+  disclosure_mode: "local_only" | "authorize_each_network_turn";
+  retention: "session" | "project" | "until_withdrawn";
+  learning_consent: "none" | "confirmed_decisions_only" | "user_needs_with_consent";
+  cost_limits: { per_turn: number; monthly: number; currency: "EUR" };
+  audit: { retain_receipts: boolean; retain_prompts_with_analysis: boolean; export_enabled: boolean };
+  governance: {
+    master_schema_write_from_chat: false;
+    raw_traffic_learning_eligible: false;
+    confirmed_learning_only: true;
+  };
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export interface AiToolsAssistantResponse {
+  schema: "datascene.llm_mcp_bridge.v0.2";
+  kind: "assistant_response";
+  response_id: string;
+  scope: Record<string, unknown>;
+  model_id: string;
+  context_ref: string;
+  answer: string;
+  evidence_refs: string[];
+  missing_information: string[];
+  proposed_action_refs: string[];
+  provider_invoked: boolean;
+  claim_status: "source_supported" | "withheld_missing_evidence" | "workflow_guidance";
+  generated_at: string;
+  maturity: "proposal";
+  canonical_authority: false;
+  master_schema_write_allowed: false;
+  learning_eligible: false;
+  analysis_record_ref?: string;
+  traffic_record_ref?: string;
+  correlation_id?: string;
+  provider_execution?: {
+    normalized: true;
+    model: string;
+    usage: { prompt_tokens: number; completion_tokens: number };
+    estimated_cost: { amount: number; currency: "EUR" };
+    duration_ms: number;
+  };
+  evidence_resolution_receipt?: {
+    requested_ref_count?: number;
+    resolved_record_count: number;
+    refused_record_count?: number;
+    scope_widened: false;
+    adjacent_records_loaded?: false;
+    resolver?: string;
+    record_digests?: string[];
+  };
+  disclosure_receipt: {
+    destination: string;
+    network_access: boolean;
+    analyst_authorized: boolean;
+    attachment_refs: string[];
+    disclosed_at: string;
+    authorization_scope: "single_turn";
+  };
+}
+
+export interface AiToolsTrafficRecord {
+  traffic_id: string;
+  correlation_id: string;
+  channel: "internal" | "api" | "mcp";
+  provider_id: string;
+  destination: "local" | "approved_api" | "approved_mcp";
+  started_at: string;
+  completed_at: string;
+  duration_ms: number;
+  request_digest: string;
+  response_digest?: string;
+  response_state: "succeeded" | "failed" | "cancelled" | "withheld";
+  disclosed_record_refs: string[];
+  disclosed_record_digests: string[];
+  failure_code?: string;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  estimated_cost?: { amount?: number; currency?: "EUR" };
+  raw_payload_retained: false;
+  learning_eligible: false;
+}
+
+export interface AiToolsTrafficRecordBundle {
+  schema: "datascene.assistant_traffic_record.v0.1";
+  analysis_id: string;
+  records: AiToolsTrafficRecord[];
 }
 
 export interface AiAgentFeatureStarterWriteResponse {
@@ -1251,6 +1608,7 @@ export interface AiAgentSceneCardReportDraftResponse {
   analysis_id: string;
   path: string;
   scene_count: number;
+  approved_overlay_count?: number;
   markdown: string;
 }
 
@@ -4086,6 +4444,270 @@ class ApiService {
       );
     }
 
+    return response.json();
+  }
+
+  async createAiToolsAssistantSuggestion(
+    request: AiToolsAssistantSuggestionRequest,
+  ): Promise<AiToolsAssistantSuggestion> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/assistant-suggestion`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(
+        `AI Tools suggestion failed: ${response.status} ${response.statusText} - ${errorText}`,
+      );
+    }
+
+    return response.json();
+  }
+
+  async createAiToolsAssistancePlan(request: {
+    suggestion: AiToolsAssistantSuggestion;
+    evidence_refs?: string[];
+    cost_limit?: Record<string, unknown>;
+    disclosure_destination?: "local" | "approved_api" | "approved_mcp";
+  }): Promise<AiToolsAssistancePlan> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/assistance-plan`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(
+        `AI Tools plan failed: ${response.status} ${response.statusText} - ${errorText}`,
+      );
+    }
+    return response.json();
+  }
+
+  async createAiToolsAssistanceGrant(request: {
+    plan: AiToolsAssistancePlan;
+    approved_by: string;
+    analyst_confirmed: true;
+  }): Promise<AiToolsAssistanceGrant> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/assistance-grant`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(
+        `AI Tools authorization failed: ${response.status} ${response.statusText} - ${errorText}`,
+      );
+    }
+    return response.json();
+  }
+
+  async prepareAiToolsAssistanceRun(request: {
+    plan: AiToolsAssistancePlan;
+    grant: AiToolsAssistanceGrant;
+    entry_point: "internal" | "api" | "mcp";
+    idempotency_key: string;
+    correlation_id: string;
+    provider_id: string;
+  }): Promise<AiToolsAssistanceRun> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/assistance-run/prepare`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(
+        `AI Tools run preparation failed: ${response.status} ${response.statusText} - ${errorText}`,
+      );
+    }
+    return response.json();
+  }
+
+  async executeAiToolsAssistanceRun(request: {
+    plan: AiToolsAssistancePlan;
+    grant: AiToolsAssistanceGrant;
+    analysis_id: string;
+    entry_point: "internal" | "api" | "mcp";
+    idempotency_key: string;
+    correlation_id: string;
+    provider_id: string;
+    context: { attachment_refs: string[]; attachment_records: Array<Record<string, unknown>>; source_revision?: string };
+  }): Promise<AiToolsAssistanceWorkflowResult> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/assistance-run/execute`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    });
+    if (!response.ok) throw new Error((await response.text()) || "Assistant workflow execution failed");
+    return response.json();
+  }
+
+  async getAiToolsAssistanceResults(analysisId: string): Promise<{ schema: string; analysis_id: string; results: AiToolsAssistanceWorkflowResult[] }> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/assistance-run/results/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Assistant workflow results unavailable");
+    return response.json();
+  }
+
+  async decideAiToolsWorkflowResult(analysisId: string, resultId: string, request: { decision: "confirm" | "keep_corroborated" | "demote_candidate" | "reject" | "edit"; analyst_confirmed?: boolean; decided_by: string; edited_output?: Record<string, unknown>; member_exceptions?: string[] }): Promise<{ analysis_id: string; result: AiToolsAssistanceWorkflowResult; decision: string }> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/workflow-results/${encodeURIComponent(analysisId)}/${encodeURIComponent(resultId)}/decision`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    });
+    if (!response.ok) throw new Error((await response.text()) || "Workflow review decision failed");
+    return response.json();
+  }
+
+  async getAiToolsLearningProjections(analysisId: string): Promise<{ schema: string; analysis_id: string; projections: AiToolsLearningProjection[]; excluded_input_kinds: string[] }> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/learning-projections/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Confirmed learning projections unavailable");
+    return response.json();
+  }
+
+  async getAiToolsCommunicationConsent(analysisId: string): Promise<AiToolsCommunicationConsent> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/communication-consent/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Communication consent unavailable");
+    return response.json();
+  }
+
+  async updateAiToolsCommunicationConsent(analysisId: string, consentStatus: "granted" | "declined" | "withdrawn", retention: "session" | "project" | "until_withdrawn"): Promise<AiToolsCommunicationConsent> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/communication-consent/${encodeURIComponent(analysisId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ consent_status: consentStatus, retention, analyst_confirmed: true, confirmed_by: "analyst" }) });
+    if (!response.ok) throw new Error((await response.text()) || "Communication consent could not be updated");
+    return response.json();
+  }
+
+  async deleteAiToolsUserCommunications(analysisId: string): Promise<{ analysis_id: string; deleted_count: number }> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/user-communications/${encodeURIComponent(analysisId)}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ analyst_confirmed: true, deleted_by: "analyst", reason: "governed user request" }) });
+    if (!response.ok) throw new Error((await response.text()) || "User communications could not be deleted");
+    return response.json();
+  }
+
+  async getAiToolsProviderProfiles(): Promise<{
+    schema: string;
+    providers: AiToolsProviderProfile[];
+  }> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/providers`);
+    if (!response.ok) {
+      throw new Error((await response.text()) || "AI Tools provider readiness unavailable");
+    }
+    return response.json();
+  }
+
+  async getAiToolsProviderCapabilities(providerId: string): Promise<Record<string, unknown>> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/providers/${encodeURIComponent(providerId)}/capabilities`);
+    if (!response.ok) throw new Error((await response.text()) || "Provider capability discovery unavailable");
+    return response.json();
+  }
+
+  async getAiToolsSettingsManifest(): Promise<AiToolsSettingsManifest> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/settings-manifest`);
+    if (!response.ok) {
+      throw new Error((await response.text()) || "AI Tools settings manifest unavailable");
+    }
+    return response.json();
+  }
+
+  async getAiToolsAssistantSettings(analysisId: string): Promise<AiToolsAssistantSettings> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/settings/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Assistant settings unavailable");
+    return response.json();
+  }
+
+  async updateAiToolsAssistantSettings(analysisId: string, settings: AiToolsAssistantSettings): Promise<AiToolsAssistantSettings> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/settings/${encodeURIComponent(analysisId)}`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings, updated_by: "analyst" }),
+    });
+    if (!response.ok) throw new Error((await response.text()) || "Assistant settings could not be saved");
+    return response.json();
+  }
+
+  async respondToAiToolsChat(request: {
+    turn_id?: string;
+    provider_id: string;
+    prompt: string;
+    disclosure_authorized?: boolean;
+    context: {
+      context_id?: string;
+      scope: Record<string, unknown>;
+      attachment_refs: string[];
+      panel_id?: string;
+      source_revision?: string;
+      attachment_records?: Array<Record<string, unknown>>;
+    };
+  }): Promise<AiToolsAssistantResponse> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/chat/respond`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      throw new Error((await response.text()) || "Datascene assistant response unavailable");
+    }
+    return response.json();
+  }
+
+  async getAiToolsChatRecord(analysisId: string): Promise<AiToolsAssistantConversationRecord> {
+    const response = await fetch(
+      `${this.baseURL}/api/ai-tools/chat/record/${encodeURIComponent(analysisId)}`,
+    );
+    if (!response.ok) {
+      throw new Error((await response.text()) || "Datascene assistant analysis record unavailable");
+    }
+    return response.json();
+  }
+
+  async getAiToolsTrafficRecord(analysisId: string): Promise<AiToolsTrafficRecordBundle> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/traffic/record/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Assistant traffic record unavailable");
+    return response.json();
+  }
+
+  async getAiToolsReviewCohorts(analysisId: string): Promise<AiToolsReviewCohortRecord> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/review-cohorts/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Assistant review cohorts unavailable");
+    return response.json();
+  }
+
+  async decideAiToolsReviewCohort(
+    analysisId: string,
+    cohortId: string,
+    request: {
+      decision: "promote_confirmed" | "keep_corroborated" | "demote_candidate" | "reject";
+      analyst_confirmed: boolean;
+      decided_by?: string;
+      member_exceptions?: string[];
+    },
+  ): Promise<AiToolsReviewCohortRecord> {
+    const response = await fetch(
+      `${this.baseURL}/api/ai-tools/review-cohorts/${encodeURIComponent(analysisId)}/${encodeURIComponent(cohortId)}/decision`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) },
+    );
+    if (!response.ok) throw new Error((await response.text()) || "Review cohort decision failed");
+    return response.json();
+  }
+
+  async getAiToolsProjectionProposals(analysisId: string): Promise<AiToolsProjectionProposalRecord> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/projections/${encodeURIComponent(analysisId)}`);
+    if (!response.ok) throw new Error((await response.text()) || "Assistant projection proposals unavailable");
+    return response.json();
+  }
+
+  async prepareAiToolsProjectionProposals(analysisId: string, cohortIds: string[] = []): Promise<AiToolsProjectionProposalRecord> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/projections/${encodeURIComponent(analysisId)}/prepare`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cohort_ids: cohortIds }),
+    });
+    if (!response.ok) throw new Error((await response.text()) || "Assistant projection preparation failed");
+    return response.json();
+  }
+
+  async decideAiToolsProjectionProposal(
+    analysisId: string, projectionId: string,
+    request: { decision: "approve_overlay" | "keep_proposed" | "reject"; analyst_confirmed: boolean; decided_by?: string },
+  ): Promise<AiToolsProjectionProposalRecord> {
+    const response = await fetch(`${this.baseURL}/api/ai-tools/projections/${encodeURIComponent(analysisId)}/${encodeURIComponent(projectionId)}/decision`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    });
+    if (!response.ok) throw new Error((await response.text()) || "Assistant projection decision failed");
     return response.json();
   }
 

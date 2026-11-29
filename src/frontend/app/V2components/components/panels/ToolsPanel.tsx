@@ -26,6 +26,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import {
   Collapsible,
@@ -61,6 +62,11 @@ import { getBrowserStorageItem, setBrowserStorageItem } from "@/lib/browser-stor
 import type {
   AnalysisEvent,
   AiAgentFeatureStarterManifest,
+  AiToolsAssistantSuggestion,
+  AiToolsAssistancePlan,
+  AiToolsAssistanceGrant,
+  AiToolsAssistanceRun,
+  AiToolsProviderProfile,
   EvidenceProliferationMatch,
   ForensicRenderRegionKeyframe,
   ForensicRenderJob,
@@ -711,6 +717,25 @@ export default function ToolsPanel() {
   const [aiAgentReportDraftNote, setAiAgentReportDraftNote] = useState("");
   const [aiAgentReportDraftWriting, setAiAgentReportDraftWriting] =
     useState(false);
+  const [aiToolsRole, setAiToolsRole] = useState(
+    "workflow_cost_quality_optimization",
+  );
+  const [aiToolsRequest, setAiToolsRequest] = useState("");
+  const [aiToolsEvidenceRefs, setAiToolsEvidenceRefs] = useState("");
+  const [aiToolsExpectedCost, setAiToolsExpectedCost] = useState("low");
+  const [aiToolsSuggestion, setAiToolsSuggestion] =
+    useState<AiToolsAssistantSuggestion | null>(null);
+  const [aiToolsPlan, setAiToolsPlan] = useState<AiToolsAssistancePlan | null>(null);
+  const [aiToolsGrant, setAiToolsGrant] = useState<AiToolsAssistanceGrant | null>(null);
+  const [aiToolsRun, setAiToolsRun] = useState<AiToolsAssistanceRun | null>(null);
+  const [aiToolsSuggestionLoading, setAiToolsSuggestionLoading] = useState(false);
+  const [aiToolsPlanLoading, setAiToolsPlanLoading] = useState(false);
+  const [aiToolsGrantLoading, setAiToolsGrantLoading] = useState(false);
+  const [aiToolsRunLoading, setAiToolsRunLoading] = useState(false);
+  const [aiToolsPlanReviewed, setAiToolsPlanReviewed] = useState(false);
+  const [aiToolsProviders, setAiToolsProviders] = useState<AiToolsProviderProfile[]>([]);
+  const [aiToolsProviderId, setAiToolsProviderId] = useState("local_datascene");
+  const [aiToolsSuggestionError, setAiToolsSuggestionError] = useState("");
   const [showMorphologyRecords, setShowMorphologyRecords] = useState(false);
   const [showFaceRecords, setShowFaceRecords] = useState(false);
   const [showLanguageRecords, setShowLanguageRecords] = useState(false);
@@ -2717,6 +2742,19 @@ export default function ToolsPanel() {
   }, [activeWorkspace, aiAgentManifest, aiAgentManifestLoading, loadAiAgentFeatureStarters]);
 
   useEffect(() => {
+    if (activeWorkspace !== "ai_agent" || aiToolsProviders.length) return;
+    let mounted = true;
+    void apiService.getAiToolsProviderProfiles().then((result) => {
+      if (mounted) setAiToolsProviders(result.providers ?? []);
+    }).catch((error) => {
+      if (mounted) setAiToolsSuggestionError(
+        error instanceof Error ? error.message : "Provider readiness unavailable.",
+      );
+    });
+    return () => { mounted = false; };
+  }, [activeWorkspace, aiToolsProviders.length]);
+
+  useEffect(() => {
     if (!aiAgentManifest) return;
     setAnalysisModelSelections((current) => {
       const next = { ...current };
@@ -2771,6 +2809,126 @@ export default function ToolsPanel() {
       setAiAgentManifestWriting(false);
     }
   }, []);
+
+  const prepareAiToolsSuggestion = React.useCallback(async () => {
+    const summary = aiToolsRequest.trim();
+    if (!summary) {
+      setAiToolsSuggestionError("Describe the assistance you need before preparing a proposal.");
+      return;
+    }
+    const projectId = activeProjectScopeId() || "catalogue";
+    const scope = videoId
+      ? {
+          level: "analysis",
+          project_id: projectId,
+          analysis_id: videoId,
+          hermeneutic_context_id: `analysis:${videoId}`,
+          maximum_output_maturity: "proposal",
+        }
+      : {
+          level: "project",
+          project_id: projectId,
+          maximum_output_maturity: "proposal",
+        };
+    try {
+      setAiToolsSuggestionLoading(true);
+      setAiToolsSuggestionError("");
+      setAiToolsSuggestion(null);
+      setAiToolsPlan(null);
+      setAiToolsGrant(null);
+      setAiToolsRun(null);
+      setAiToolsPlanReviewed(false);
+      const suggestion = await apiService.createAiToolsAssistantSuggestion({
+        role: aiToolsRole,
+        scope,
+        summary,
+        evidence_refs: aiToolsEvidenceRefs
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean),
+        expected_cost: { relative: aiToolsExpectedCost },
+        quality_implications: [
+          "Analyst reviews the proposal before any action.",
+          "Master Schema remains unchanged until a canonical user decision.",
+        ],
+      });
+      setAiToolsSuggestion(suggestion);
+    } catch (error) {
+      setAiToolsSuggestionError(
+        error instanceof Error ? error.message : "Could not prepare the AI Tools proposal.",
+      );
+    } finally {
+      setAiToolsSuggestionLoading(false);
+    }
+  }, [aiToolsEvidenceRefs, aiToolsExpectedCost, aiToolsRequest, aiToolsRole, videoId]);
+
+  const prepareAiToolsPlan = React.useCallback(async () => {
+    if (!aiToolsSuggestion) return;
+    try {
+      setAiToolsPlanLoading(true);
+      setAiToolsSuggestionError("");
+      const plan = await apiService.createAiToolsAssistancePlan({
+        suggestion: aiToolsSuggestion,
+        evidence_refs: aiToolsSuggestion.evidence_refs,
+        cost_limit: aiToolsSuggestion.expected_cost,
+        disclosure_destination: "local",
+      });
+      setAiToolsPlan(plan);
+      setAiToolsGrant(null);
+      setAiToolsRun(null);
+      setAiToolsPlanReviewed(false);
+    } catch (error) {
+      setAiToolsSuggestionError(
+        error instanceof Error ? error.message : "Could not prepare the review plan.",
+      );
+    } finally {
+      setAiToolsPlanLoading(false);
+    }
+  }, [aiToolsSuggestion]);
+
+  const authorizeAiToolsPlan = React.useCallback(async () => {
+    if (!aiToolsPlan || !aiToolsPlanReviewed) return;
+    try {
+      setAiToolsGrantLoading(true);
+      setAiToolsSuggestionError("");
+      const grant = await apiService.createAiToolsAssistanceGrant({
+        plan: aiToolsPlan,
+        approved_by: "local_analyst",
+        analyst_confirmed: true,
+      });
+      setAiToolsGrant(grant);
+      setAiToolsRun(null);
+    } catch (error) {
+      setAiToolsSuggestionError(
+        error instanceof Error ? error.message : "Could not authorize the reviewed plan.",
+      );
+    } finally {
+      setAiToolsGrantLoading(false);
+    }
+  }, [aiToolsPlan, aiToolsPlanReviewed]);
+
+  const prepareAiToolsRun = React.useCallback(async () => {
+    if (!aiToolsPlan || !aiToolsGrant) return;
+    try {
+      setAiToolsRunLoading(true);
+      setAiToolsSuggestionError("");
+      const run = await apiService.prepareAiToolsAssistanceRun({
+        plan: aiToolsPlan,
+        grant: aiToolsGrant,
+        entry_point: "internal",
+        idempotency_key: `${aiToolsGrant.grant_id}:attempt-1`,
+        correlation_id: `${aiToolsGrant.grant_id}:internal`,
+        provider_id: aiToolsProviderId,
+      });
+      setAiToolsRun(run);
+    } catch (error) {
+      setAiToolsSuggestionError(
+        error instanceof Error ? error.message : "Could not prepare the governed run.",
+      );
+    } finally {
+      setAiToolsRunLoading(false);
+    }
+  }, [aiToolsGrant, aiToolsPlan, aiToolsProviderId]);
 
   const writeSceneCardReportDraft = React.useCallback(async () => {
     if (!videoId) {
@@ -5198,6 +5356,262 @@ export default function ToolsPanel() {
                     </div>
                   </div>
 
+                  <details className="rounded-md border border-cyan-400/15 bg-[#141414]">
+                    <summary className="cursor-pointer list-none px-3 py-2 marker:hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm text-cyan-100">Governed AI assistance</div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            Prepare an analyst-controlled proposal. Nothing executes and Master Schema is not changed.
+                          </div>
+                        </div>
+                        <span className="rounded border border-cyan-400/20 bg-cyan-400/10 px-2 py-1 text-[10px] uppercase tracking-wide text-cyan-100">
+                          proposal only
+                        </span>
+                      </div>
+                    </summary>
+                    <div className="space-y-3 border-t border-white/8 p-3">
+                      <div className="grid gap-3 lg:grid-cols-[minmax(220px,0.8fr)_minmax(320px,1.6fr)]">
+                        <div className="space-y-1">
+                          <Label htmlFor="ai-tools-assistance-role">Assistance role</Label>
+                          <Select value={aiToolsRole} onValueChange={setAiToolsRole}>
+                            <SelectTrigger id="ai-tools-assistance-role" className={selectSurfaceClassName}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className={selectContentClassName}>
+                              <SelectItem value="workflow_cost_quality_optimization">Cost and quality workflow</SelectItem>
+                              <SelectItem value="minimum_sufficient_material">Minimum sufficient material</SelectItem>
+                              <SelectItem value="artifact_knowledge_search_collection">Artefact and knowledge collection</SelectItem>
+                              <SelectItem value="governed_report_draft">Governed report draft</SelectItem>
+                              <SelectItem value="significance_relevance_explanation">Significance and relevance explanation</SelectItem>
+                              <SelectItem value="rephrase_confirmed_finding">Rephrase a confirmed finding</SelectItem>
+                              <SelectItem value="summarize_confirmed_graph">Summarize a confirmed graph</SelectItem>
+                              <SelectItem value="candidate_for_analyst_review">Candidate for analyst review</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="ai-tools-assistance-request">What assistance is needed?</Label>
+                          <Textarea
+                            id="ai-tools-assistance-request"
+                            value={aiToolsRequest}
+                            onChange={(event) => setAiToolsRequest(event.target.value)}
+                            rows={3}
+                            className="border-white/12 bg-[#202020] text-slate-200 placeholder:text-slate-500"
+                            placeholder="For example: identify the smallest source selection needed to assess confirmed speaker continuity."
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 md:grid-cols-[1fr_180px]">
+                        <div className="space-y-1">
+                          <Label htmlFor="ai-tools-evidence-refs">Evidence references</Label>
+                          <Input
+                            id="ai-tools-evidence-refs"
+                            value={aiToolsEvidenceRefs}
+                            onChange={(event) => setAiToolsEvidenceRefs(event.target.value)}
+                            className="border-white/12 bg-[#202020] text-slate-200 placeholder:text-slate-500"
+                            placeholder="Comma-separated source or governed evidence references"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="ai-tools-cost-envelope">Expected cost envelope</Label>
+                          <Select value={aiToolsExpectedCost} onValueChange={setAiToolsExpectedCost}>
+                            <SelectTrigger id="ai-tools-cost-envelope" className={selectSurfaceClassName}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className={selectContentClassName}>
+                              <SelectItem value="low">Low</SelectItem>
+                              <SelectItem value="moderate">Moderate</SelectItem>
+                              <SelectItem value="high">High</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-3">
+                        <div className="text-[11px] text-slate-500">
+                          Scope: {videoId ? `active analysis · ${videoId}` : `project · ${activeProjectScopeId() || "catalogue"}`}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void prepareAiToolsSuggestion()}
+                          disabled={aiToolsSuggestionLoading || !aiToolsRequest.trim()}
+                          className="bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25"
+                        >
+                          {aiToolsSuggestionLoading ? "Preparing…" : "Prepare proposal"}
+                        </Button>
+                      </div>
+
+                      {aiToolsSuggestionError ? (
+                        <div className="rounded border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                          {aiToolsSuggestionError}
+                        </div>
+                      ) : null}
+
+                      {aiToolsSuggestion ? (
+                        <div className="rounded border border-emerald-400/20 bg-emerald-500/5 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-medium text-emerald-100">Prepared proposal</div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                              {aiToolsSuggestion.maturity} · not executed
+                            </div>
+                          </div>
+                          <div className="mt-2 text-xs text-slate-200">{aiToolsSuggestion.summary}</div>
+                          <div className="mt-2 grid gap-2 text-[11px] text-slate-400 md:grid-cols-3">
+                            <div>Role: {aiToolsSuggestion.role.replaceAll("_", " ")}</div>
+                            <div>Cost: {String(aiToolsSuggestion.expected_cost.relative || "not estimated")}</div>
+                            <div>Evidence: {aiToolsSuggestion.evidence_refs.length}</div>
+                          </div>
+                          <div className="mt-2 text-[11px] text-slate-500">
+                            This record is not canonical, not learning-eligible, and cannot execute automatically.
+                          </div>
+                          <div className="mt-3 border-t border-white/8 pt-3 text-right">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void prepareAiToolsPlan()}
+                              disabled={aiToolsPlanLoading}
+                              className="border-white/12 bg-[#202020] text-slate-200 hover:bg-[#252525]"
+                            >
+                              {aiToolsPlanLoading ? "Building review plan…" : "Build review plan"}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {aiToolsPlan ? (
+                        <div className="rounded border border-violet-400/20 bg-violet-500/5 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-medium text-violet-100">Assistance plan preview</div>
+                            <div className="text-[10px] uppercase tracking-wide text-amber-200">
+                              unauthorized · cannot run
+                            </div>
+                          </div>
+                          <ol className="mt-3 grid gap-2 md:grid-cols-2">
+                            {aiToolsPlan.steps.map((step, index) => (
+                              <li key={step} className="rounded border border-white/8 bg-[#141414] px-3 py-2 text-[11px] text-slate-300">
+                                <span className="mr-2 text-violet-300">{index + 1}.</span>
+                                {step.replaceAll("_", " ")}
+                              </li>
+                            ))}
+                          </ol>
+                          <div className="mt-3 grid gap-2 text-[11px] text-slate-400 md:grid-cols-3">
+                            <div>Destination: {aiToolsPlan.disclosure_preview.destination}</div>
+                            <div>Evidence disclosed: {aiToolsPlan.disclosure_preview.evidence_refs.length}</div>
+                            <div>Cost limit: {String(aiToolsPlan.cost_limit.relative || "not set")}</div>
+                          </div>
+                          <div className="mt-2 text-[11px] text-slate-500">
+                            Safeguards: {aiToolsPlan.quality_safeguards.map((value) => value.replaceAll("_", " ")).join(" · ")}
+                          </div>
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-3">
+                            <label className="flex items-center gap-2 text-[11px] text-slate-300" htmlFor="ai-tools-plan-reviewed">
+                              <Switch
+                                id="ai-tools-plan-reviewed"
+                                checked={aiToolsPlanReviewed}
+                                onCheckedChange={setAiToolsPlanReviewed}
+                                disabled={Boolean(aiToolsGrant)}
+                              />
+                              I reviewed the scope, evidence, cost, destination, and safeguards.
+                            </label>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void authorizeAiToolsPlan()}
+                              disabled={!aiToolsPlanReviewed || aiToolsGrantLoading || Boolean(aiToolsGrant)}
+                              className="bg-violet-500/15 text-violet-100 hover:bg-violet-500/25"
+                            >
+                              {aiToolsGrantLoading ? "Authorizing…" : aiToolsGrant ? "Plan authorized" : "Authorize exact plan"}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {aiToolsGrant ? (
+                        <div className="rounded border border-cyan-400/20 bg-cyan-500/5 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-medium text-cyan-100">Analyst authorization recorded</div>
+                            <div className="text-[10px] uppercase tracking-wide text-cyan-200">granted · not started</div>
+                          </div>
+                          <div className="mt-2 break-all font-mono text-[10px] text-slate-400">
+                            {aiToolsGrant.plan_digest}
+                          </div>
+                          <div className="mt-2 text-[11px] text-slate-500">
+                            This grant applies only to the exact plan above. It starts no execution and grants no Master Schema write authority.
+                          </div>
+                          <div className="mt-3 grid items-end gap-3 border-t border-white/8 pt-3 md:grid-cols-[1fr_auto]">
+                            <div className="space-y-1 text-left">
+                              <Label htmlFor="ai-tools-provider">Execution provider</Label>
+                              <Select value={aiToolsProviderId} onValueChange={setAiToolsProviderId}>
+                                <SelectTrigger id="ai-tools-provider" className={selectSurfaceClassName}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className={selectContentClassName}>
+                                  {aiToolsProviders.map((provider) => (
+                                    <SelectItem key={provider.provider_id} value={provider.provider_id} disabled={!provider.ready}>
+                                      {provider.label} · {provider.ready ? (provider.network_access ? "ready / network" : "ready / local") : provider.configuration_status.replaceAll("_", " ")}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <div className="text-[10px] text-slate-500">
+                                External API and MCP providers remain unavailable until explicitly configured.
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void prepareAiToolsRun()}
+                              disabled={aiToolsRunLoading || Boolean(aiToolsRun)}
+                              className="border-white/12 bg-[#202020] text-slate-200 hover:bg-[#252525]"
+                            >
+                              {aiToolsRunLoading ? "Preparing run…" : aiToolsRun ? "Run prepared" : "Prepare governed run"}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {aiToolsRun ? (
+                        <div className="rounded border border-sky-400/20 bg-sky-500/5 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-medium text-sky-100">Governed run receipt</div>
+                            <div className="text-[10px] uppercase tracking-wide text-sky-200">prepared · not dispatched</div>
+                          </div>
+                          <div className="mt-2 grid gap-2 text-[11px] text-slate-400 md:grid-cols-3">
+                            <div>Entry point: {aiToolsRun.entry_point}</div>
+                            <div>Provider invoked: no</div>
+                            <div>Maturity ceiling: proposal</div>
+                          </div>
+                          <div className="mt-2 break-all font-mono text-[10px] text-slate-500">
+                            {aiToolsRun.idempotency_key}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            Provider: {aiToolsRun.provider.label} · {aiToolsRun.provider.network_access ? "network" : "local only"}
+                          </div>
+                          <div className="mt-2 text-[11px] text-slate-500">
+                            Plan digest verified. No network, API, MCP, or model call has been made.
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+
+                  <details className="rounded-md border border-white/10 bg-[#141414]">
+                    <summary className="cursor-pointer list-none px-3 py-2 marker:hidden">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-sm text-slate-200">Technical capabilities</div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            Provider registry, runtime boundaries, manifests, and diagnostics.
+                          </div>
+                        </div>
+                        <span className="text-[10px] uppercase tracking-wide text-slate-500">settings</span>
+                      </div>
+                    </summary>
+                    <div className="space-y-3 border-t border-white/8 p-3">
                   <div className="grid gap-2 md:grid-cols-4">
                     <div className="rounded border border-white/8 bg-[#141414] px-3 py-2">
                       <div className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
@@ -5338,6 +5752,8 @@ export default function ToolsPanel() {
                         </div>
                       )}
                   </div>
+                    </div>
+                  </details>
                 </div>
               )}
 

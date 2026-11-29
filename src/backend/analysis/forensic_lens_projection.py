@@ -8,9 +8,11 @@ import statistics
 from collections import Counter
 from typing import Any, Dict, Iterable, Mapping
 
+from src.backend.analysis.behavioral_forensics import build_behavioral_forensic_profile
+
 
 SCHEMA = "datascene.forensic_lens_projection.v1"
-SUPPORTED_LENSES = {"media", "communication"}
+SUPPORTED_LENSES = {"media", "communication", "behavioral"}
 MEDIA_MODALITIES = {"video", "image", "object", "pose", "gesture", "face", "scene", "graphics", "narrative_agent", "audio", "metadata"}
 MEDIA_ATTRIBUTE_FAMILIES = {
     "narrative_agent": "character presence",
@@ -1357,7 +1359,12 @@ def project_forensic_lens(
     coordinate_anchored = [row for row in visual if isinstance(row.get("visual_coordinates"), Mapping)]
     candidate_rows = [dict(row) for row in candidates if isinstance(row, Mapping) and row.get("modality") in MEDIA_MODALITIES]
     projection_rows = candidate_rows
-    profile = build_media_profile(artifacts or {}) if lens == "media" else build_communication_profile(artifacts or {})
+    if lens == "media":
+        profile = build_media_profile(artifacts or {})
+    elif lens == "communication":
+        profile = build_communication_profile(artifacts or {})
+    else:
+        profile = build_behavioral_forensic_profile(artifacts or {}, analysis_id=analysis_id)
     candidate_visual = [row for row in candidate_rows if row.get("modality") in {"video", "image", "object", "pose", "gesture", "face", "scene", "graphics", "narrative_agent"}]
     candidate_anchored = [row for row in candidate_rows if isinstance(row.get("temporal_scope"), Mapping)]
     candidate_coordinate_anchored = [row for row in candidate_visual if isinstance(row.get("visual_coordinates"), Mapping)]

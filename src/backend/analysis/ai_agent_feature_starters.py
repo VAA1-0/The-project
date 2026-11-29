@@ -20,6 +20,11 @@ from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
 
 from src.backend.analysis.object_appearance_embedding import model_runtime_state as object_appearance_runtime_state
+from src.backend.analysis.llm_mcp_bridge import (
+    ASSISTANT_ROLES,
+    LEARNING_TARGETS,
+    build_assistant_suggestion,
+)
 
 PERMISSIVE_LICENSES = {"mit", "apache-2.0", "apache 2.0", "bsd", "bsd-3-clause", "cc0"}
 ISOLATE_LICENSES = {"gpl", "gpl-2.0", "gpl-3.0", "agpl", "agpl-3.0", "mpl", "mpl-2.0"}
@@ -338,16 +343,16 @@ FEATURE_STARTERS: List[FeatureStarter] = [
     ),
     FeatureStarter(
         feature_id="llm_gateway_rag",
-        title="LLM gateway and RAG boundary",
-        purpose="Prepare optional external or local LLM annotations with provenance and opt-in governance.",
-        starter_boundary="Build request envelopes only; no hidden API call or provider lock-in.",
+        title="AI Tools governed assistance gateway",
+        purpose="Prepare bounded assistance for cost-and-quality workflow design, minimum-sufficient-material selection, artefact and knowledge collection, and evidence-grounded reporting.",
+        starter_boundary="Build proposals and request envelopes only. AI Tools never execute suggestions automatically, write Master Schema, or make model traffic eligible for Datascene learning.",
         candidates=[
             ComponentCandidate("LangChain", "MIT", "LLM orchestration"),
             ComponentCandidate("LlamaIndex", "MIT", "RAG retrieval"),
             ComponentCandidate("Haystack", "Apache-2.0", "production RAG pipelines"),
             ComponentCandidate("FAISS", "MIT", "offline vector search"),
         ],
-        immediate_action="Create provider-neutral annotation request envelope.",
+        immediate_action="Use provider-neutral proposals with effective scope, evidence references, expected cost, quality implications, and explicit analyst authorization before execution.",
     ),
     FeatureStarter(
         feature_id="report_writer",
@@ -476,6 +481,10 @@ def build_feature_starter_manifest() -> Dict[str, Any]:
             "manual_correction_wins": True,
             "raw_outputs_preserved": True,
             "strong_copyleft_is_isolated_or_avoided": True,
+            "llm_traffic_is_not_learning_material": True,
+            "master_schema_requires_canonical_user_decision": True,
+            "learning_targets": sorted(LEARNING_TARGETS),
+            "assistant_roles": sorted(ASSISTANT_ROLES),
         },
         "features": features,
     }
@@ -591,9 +600,35 @@ def build_llm_annotation_request(
             "llm_output_is_annotation_not_detection_truth": True,
             "must_return_source_citations": True,
             "manual_correction_wins": True,
+            "master_schema_write_allowed": False,
+            "learning_eligible": False,
+            "traffic_is_provenance_only": True,
         },
         "evidence_refs": list(evidence_refs),
     }
+
+
+def build_ai_tools_assistance(
+    *,
+    suggestion_id: str,
+    role: str,
+    scope: Dict[str, Any],
+    summary: str,
+    evidence_refs: Iterable[str] = (),
+    expected_cost: Optional[Dict[str, Any]] = None,
+    quality_implications: Iterable[str] = (),
+) -> Dict[str, Any]:
+    """Expose the governed bridge through Datascene's existing AI Tools surface."""
+
+    return build_assistant_suggestion(
+        suggestion_id=suggestion_id,
+        role=role,
+        scope=scope,
+        summary=summary,
+        evidence_refs=list(evidence_refs),
+        expected_cost=expected_cost,
+        quality_implications=list(quality_implications),
+    )
 
 
 def render_report_markdown(
@@ -669,7 +704,10 @@ def build_learning_feedback_event(
         "governance": {
             "append_only": True,
             "does_not_mutate_raw_detection": True,
-            "eligible_for_pattern_accumulation": analyst_action in {"confirm", "correct", "merge"},
+            "eligible_for_pattern_accumulation": False,
+            "traffic_or_candidate_learning_prohibited": True,
+            "learning_projection_required": True,
+            "learning_projection_targets": sorted(LEARNING_TARGETS),
         },
     }
 

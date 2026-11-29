@@ -30,9 +30,24 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple, Callable
 
 import cv2
-from deepface import DeepFace
 
 logger = logging.getLogger(__name__)
+
+
+class DeepFaceUnavailableError(RuntimeError):
+    """Raised only when the optional expression detector is actually used."""
+
+
+def _load_deepface():
+    """Load the optional face-analysis runtime without blocking the core API."""
+    try:
+        from deepface import DeepFace
+    except (ImportError, ModuleNotFoundError) as exc:
+        raise DeepFaceUnavailableError(
+            "DeepFace expression analysis is unavailable. Install the Datascene "
+            "face-analysis runtime or disable the optional expression detector."
+        ) from exc
+    return DeepFace
 
 EXPRESSION_ONTOLOGY_MAP: Dict[str, Dict[str, Any]] = {
     "serious": {
@@ -350,7 +365,7 @@ class ExpressionDetectorDeepFace:
     # -------------------------
     def _analyze_face_crop(self, img_crop) -> Dict[str, Any]:
         try:
-            analysis = DeepFace.analyze(
+            analysis = _load_deepface().analyze(
                 img_crop,
                 actions=["emotion"],
                 enforce_detection=self.enforce_detection,
@@ -1006,6 +1021,7 @@ if __name__ == "__main__":
     parser.add_argument("--dnn-confidence", type=float, default=0.5, help="Min confidence for DNN detections (default: 0.5)")
     parser.add_argument("--max-duration", type=float, default=None, help="Maximum video seconds to analyze")
     parser.add_argument("--output", type=str, default=None, help="Path to write JSON results")
+    parser.add_argument("--checkpoint", type=str, default=None, help="Path for resumable JSON checkpoint state")
     parser.add_argument("--no-precheck", dest="precheck", action="store_false", help="Disable fast pre-check (will run DeepFace on each sample)")
     parser.add_argument("--no-skip-by-seek", dest="skip_by_seek", action="store_false", help="Disable seek-based sampling (sequential read fallback)")
     args = parser.parse_args()
@@ -1024,7 +1040,7 @@ if __name__ == "__main__":
     )
 
     try:
-        res = detector.run(args.video, max_duration=args.max_duration)
+        res = detector.run(args.video, max_duration=args.max_duration, checkpoint_path=args.checkpoint)
         if args.output:
             out_path = Path(args.output)
             out_path.parent.mkdir(parents=True, exist_ok=True)

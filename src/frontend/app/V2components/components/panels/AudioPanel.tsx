@@ -2542,7 +2542,6 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
         sectionId="lip-sync-evidence-review"
         title="Lip-sync evidence review"
         summary={`${lipSynchronyRows.filter((row) => row.state === "measured").length} measured · ${lipSynchronyRows.length} attempted`}
-        defaultOpen={lipSynchronyRows.length > 0}
       >
         <div className="max-h-[55vh] space-y-1 overflow-y-auto p-2 group-data-[vaa1-section-filled=true]:max-h-none" data-vaa1-active-speaker-synchrony="true">
           {lipSynchronyRows.length ? lipSynchronyRows.map((row) => (
@@ -2565,7 +2564,6 @@ function AudioPanel({ analysis, analysisId: explicitAnalysisId, videoId }: Audio
         sectionId="audio-context-diagnostics"
         title="Context & diagnostics"
         summary="source · selected evidence · visual anchors · timing · waveform"
-        defaultOpen={false}
       >
         <div className="p-2">
       {sourceMediaPath ? (

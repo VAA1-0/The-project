@@ -35,6 +35,7 @@ import csv
 import threading
 from datetime import datetime, timezone
 from src.backend.utils.runtime_executables import configure_media_executables
+from src.backend.utils.runtime_dependency_guard import require_compatible_pydantic, runtime_dependency_status
 from src.backend.security.access_governance import (
     AccessGovernanceError, accept_invitation, effective_rights, issue_invitation,
     issue_session, require_right, update_member_governance, verified_account, verify_session,
@@ -49,6 +50,7 @@ from src.backend.security.blind_review import BlindReviewError, blinded_evidence
 # Installed application runtimes commonly keep them beside the active Python
 # even when a shell launch does not inherit that directory.
 MEDIA_EXECUTABLES = configure_media_executables()
+require_compatible_pydantic()
 
 from src.backend.analysis.pipeline_video_frames import FrameAnalysisPipeline
 from src.backend.analysis.pipeline_manager import run_full_pipeline
@@ -69,7 +71,7 @@ from src.backend.analysis.speaker_prosody_projection import (
     project_confirmed_speaker_prosody,
 )
 from src.backend.analysis.language_modeller import MMSASRTranscriber, DEFAULT_MMS_MODEL_ID
-from src.backend.analysis.expression_detector import ExpressionDetectorDeepFace
+from src.backend.analysis.isolated_expression_runtime import run_isolated_expression_analysis
 from src.backend.utils.logger import get_logger
 from src.backend.analysis.pos_analysis import POSAnalysis
 from src.backend.analysis.quantitative_analysis import (
@@ -238,10 +240,33 @@ from src.backend.analysis.mise_en_scene_scene_card import (
     write_source_extraction_metadata_summary,
 )
 from src.backend.analysis.ai_agent_feature_starters import (
+    build_ai_tools_assistance,
     build_feature_starter_manifest,
     render_report_markdown,
     write_feature_starter_manifest,
 )
+from src.backend.analysis.llm_mcp_bridge import (
+    assistance_provider_profiles,
+    build_assistance_grant,
+    build_assistance_plan,
+    build_assistance_run,
+    build_assistance_settings_manifest,
+    default_assistance_settings,
+    build_context_bundle,
+    build_assistant_turn_record,
+    build_user_communication_record,
+    build_traffic_provenance,
+    execute_assistant_response,
+    migrate_assistant_analysis_state,
+    redact_assistant_communications,
+    validate_assistance_settings,
+)
+from src.backend.analysis.assistant_review_cohorts import build_review_cohorts, decide_review_cohort
+from src.backend.analysis.assistant_projection_proposals import approved_projections_for_target, build_projection_proposals, decide_projection
+from src.backend.analysis.assistant_evidence_resolver import resolve_explicit_evidence
+from src.backend.analysis.assistant_provider_adapters import ProviderAdapterError, discover_capabilities
+from src.backend.analysis.assistant_workflow_workers import AssistanceWorkflowError, execute_assistance_workflow
+from src.backend.analysis.confirmed_learning_projection import merge_learning_projections, project_confirmed_workflow_result
 from src.backend.analysis.statskit_agent import StatsKitAgent, StatsKitAgentError
 from src.backend.analysis.projected_state import project_subject_state, project_subject_states
 from src.backend.analysis.decision_ledger import (
@@ -7763,6 +7788,7 @@ def load_persisted_analysis(analysis_id: str) -> Optional[Dict[str, Any]]:
 
     status.setdefault("analysis_id", analysis_id)
     status.setdefault("event_log", [])
+    migrate_assistant_analysis_state(status)
     if recover_interrupted_record(status, recovered_at=utc_now_iso()):
         append_analysis_event(
             status,
@@ -7783,6 +7809,7 @@ def load_persisted_analysis(analysis_id: str) -> Optional[Dict[str, Any]]:
 def get_analysis_entry(analysis_id: str) -> Optional[Dict[str, Any]]:
     status = analysis_status.get(analysis_id)
     if status is not None:
+        migrate_assistant_analysis_state(status)
         hydrate_saved_analysis_status(status, results_dir=RESULTS_DIR)
         hydrate_imported_output_files(status)
         hydrate_richer_persisted_annotation_corrections(status)
@@ -9898,29 +9925,17 @@ def _run_complete_analysis_unlocked(
                 if enable_expression_detection:
                     try:
                         logger.info("Starting expression detection...")
-                        expression_detector = ExpressionDetectorDeepFace(
-                            interval=expression_interval_seconds,
-                            face_detector="dnn",
-                            precheck=True,
-                            skip_by_seek=True,
-                        )
-                        expression_results = expression_detector.run(
-                            video_path,
+                        report_visual_progress({"fraction": 0.90, "phase": "expression_analysis", "phase_fraction": 0.0})
+                        expression_json_path = RESULTS_DIR / f"{analysis_id}_expressions.json"
+                        expression_results = run_isolated_expression_analysis(
+                            video_path, interval=expression_interval_seconds,
                             checkpoint_path=RESULTS_DIR / analysis_id / "expression_analysis_checkpoint.json",
-                            progress_callback=lambda detail: report_visual_progress({
-                                **detail,
-                                "fraction": 0.90 + 0.10 * max(
-                                    0.0,
-                                    min(float(detail.get("fraction") or 0.0), 1.0),
-                                ),
-                                "phase": "expression_analysis",
-                                "phase_fraction": detail.get("fraction"),
-                            }),
+                            output_path=expression_json_path,
                         )
+                        report_visual_progress({"fraction": 1.0, "phase": "expression_analysis", "phase_fraction": 1.0})
                         logger.info(f"Expression detection completed: {len(expression_results)} samples")
 
                         # Save expression results to JSON file
-                        expression_json_path = RESULTS_DIR / f"{analysis_id}_expressions.json"
                         with open(expression_json_path, "w", encoding="utf-8") as f:
                             json.dump(expression_results, f, indent=2)
                         logger.info(f"Expression results saved: {expression_json_path}")
@@ -13850,6 +13865,12 @@ async def get_release_maintenance() -> dict:
         raise HTTPException(status_code=503, detail=f"Release maintenance register failed: {exc}") from exc
 
 
+@app.get("/api/release/runtime-dependencies", response_model=dict)
+async def get_release_runtime_dependencies() -> dict:
+    """Expose core and optional readiness without importing optional models."""
+    return runtime_dependency_status()
+
+
 @app.post("/api/release/diagnostics/redact", response_model=dict)
 async def redact_release_diagnostics(payload: Dict[str, Any] = Body(...)) -> dict:
     root = Path(__file__).resolve().parent
@@ -13864,6 +13885,752 @@ async def redact_release_diagnostics(payload: Dict[str, Any] = Body(...)) -> dic
 async def get_ai_agent_feature_starters() -> dict:
     """Return governed starter contracts for optional AI-agent feature families."""
     return build_feature_starter_manifest()
+
+
+@app.post("/api/ai-tools/assistant-suggestion", response_model=dict)
+async def create_ai_tools_assistant_suggestion(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Prepare a scoped AI Tools proposal without executing it or changing canonical data."""
+    try:
+        return build_ai_tools_assistance(
+            suggestion_id=str(payload.get("suggestion_id") or f"suggestion:{uuid.uuid4()}"),
+            role=str(payload.get("role") or ""),
+            scope=dict(payload.get("scope") or {}),
+            summary=str(payload.get("summary") or ""),
+            evidence_refs=list(payload.get("evidence_refs") or []),
+            expected_cost=dict(payload.get("expected_cost") or {}),
+            quality_implications=list(payload.get("quality_implications") or []),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/ai-tools/assistance-plan", response_model=dict)
+async def create_ai_tools_assistance_plan(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Convert a proposal into an inspectable, unauthorized execution plan."""
+    try:
+        return build_assistance_plan(
+            plan_id=str(payload.get("plan_id") or f"plan:{uuid.uuid4()}"),
+            suggestion=dict(payload.get("suggestion") or {}),
+            evidence_refs=list(payload.get("evidence_refs") or []),
+            cost_limit=dict(payload.get("cost_limit") or {}),
+            disclosure_destination=str(payload.get("disclosure_destination") or "local"),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/ai-tools/assistance-grant", response_model=dict)
+async def create_ai_tools_assistance_grant(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Authorize the exact reviewed plan without starting execution."""
+    try:
+        return build_assistance_grant(
+            grant_id=str(payload.get("grant_id") or f"grant:{uuid.uuid4()}"),
+            plan=dict(payload.get("plan") or {}),
+            approved_by=str(payload.get("approved_by") or ""),
+            analyst_confirmed=payload.get("analyst_confirmed") is True,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/ai-tools/assistance-run/prepare", response_model=dict)
+async def prepare_ai_tools_assistance_run(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Prepare an idempotent run receipt without dispatching any provider."""
+    try:
+        return build_assistance_run(
+            run_id=str(payload.get("run_id") or f"run:{uuid.uuid4()}"),
+            plan=dict(payload.get("plan") or {}),
+            grant=dict(payload.get("grant") or {}),
+            entry_point=str(payload.get("entry_point") or "internal"),
+            idempotency_key=str(payload.get("idempotency_key") or ""),
+            correlation_id=str(payload.get("correlation_id") or ""),
+            provider_id=str(payload.get("provider_id") or "local_datascene"),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/ai-tools/assistance-run/execute", response_model=dict)
+async def execute_ai_tools_assistance_run(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Execute one exact granted workflow into a durable review proposal."""
+    plan, grant = dict(payload.get("plan") or {}), dict(payload.get("grant") or {})
+    try:
+        run = build_assistance_run(
+            run_id=str(payload.get("run_id") or f"run:{uuid.uuid4()}"), plan=plan, grant=grant,
+            entry_point=str(payload.get("entry_point") or "internal"),
+            idempotency_key=str(payload.get("idempotency_key") or ""),
+            correlation_id=str(payload.get("correlation_id") or ""),
+            provider_id=str(payload.get("provider_id") or "local_datascene"),
+        )
+        scope = dict(run.get("scope") or {})
+        analysis_id = str(scope.get("analysis_id") or payload.get("analysis_id") or "").strip()
+        status = get_analysis_entry(analysis_id) if analysis_id else None
+        if status is None:
+            raise ValueError("a valid analysis-scoped workflow is required")
+        existing = next((item for item in status.get("assistant_workflow_results") or [] if item.get("idempotency_key") == run["idempotency_key"]), None)
+        if existing:
+            return existing
+        context = dict(payload.get("context") or {})
+        requested_refs = list(plan.get("evidence_refs") or [])
+        if set(context.get("attachment_refs") or []) != set(requested_refs):
+            raise ValueError("execution attachments must exactly match the planned evidence references")
+        resolution = resolve_explicit_evidence(
+            analysis_id=analysis_id, scope=scope,
+            source_revision=str(context.get("source_revision") or scope.get("source_revision") or ""),
+            attachment_refs=requested_refs,
+            attachment_records=list(context.get("attachment_records") or []),
+        )
+        result = execute_assistance_workflow(run=run, plan=plan, grant=grant, resolution=resolution)
+        result["idempotency_key"] = run["idempotency_key"]
+        result["correlation_id"] = run["correlation_id"]
+        results = status.setdefault("assistant_workflow_results", [])
+        results.append(result); del results[:-250]
+        append_analysis_event(status, "assistant_workflow_completed", details={"result_id": result["result_id"], "role": result["role"], "evidence_ref_count": len(result["evidence_refs"])})
+        persist_analysis_record_for_status(status)
+        atomic_write_json(RESULTS_DIR / analysis_id / "assistant_workflow_results.json", {"schema": "datascene.assistance_workflow_results.v0.1", "analysis_id": analysis_id, "results": results})
+        return result
+    except (TypeError, ValueError, AssistanceWorkflowError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/ai-tools/assistance-run/results/{analysis_id}", response_model=dict)
+async def get_ai_tools_assistance_results(analysis_id: str) -> dict:
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return {"schema": "datascene.assistance_workflow_results.v0.1", "analysis_id": analysis_id, "results": status.get("assistant_workflow_results") or []}
+
+
+@app.post("/api/ai-tools/workflow-results/{analysis_id}/{result_id}/decision", response_model=dict)
+async def decide_ai_tools_workflow_result(analysis_id: str, result_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Edit, reject, or explicitly promote one workflow proposal."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    results = status.get("assistant_workflow_results") or []
+    result = next((item for item in results if str(item.get("result_id")) == result_id), None)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Workflow result not found")
+    decision = str(payload.get("decision") or "")
+    if decision not in {"confirm", "keep_corroborated", "demote_candidate", "reject", "edit"}:
+        raise HTTPException(status_code=400, detail="unsupported workflow review decision")
+    member_ids = {str(item.get("member_id")) for item in result.get("review_members") or []}
+    member_exceptions = sorted({str(item) for item in payload.get("member_exceptions") or [] if str(item)})
+    if any(item not in member_ids for item in member_exceptions):
+        raise HTTPException(status_code=400, detail="member exception does not belong to this workflow cohort")
+    if member_exceptions and result.get("review_mode") != "cohort":
+        raise HTTPException(status_code=400, detail="member exceptions require a clustered workflow result")
+    if decision == "edit":
+        edited_output = payload.get("edited_output")
+        if not isinstance(edited_output, dict) or not edited_output:
+            raise HTTPException(status_code=400, detail="edited_output is required")
+        result.setdefault("revisions", []).append({"output": result.get("output"), "output_digest": result.get("output_digest"), "revised_at": utc_now_iso()})
+        result["output"] = edited_output
+        result["output_digest"] = "sha256:" + hashlib.sha256(json.dumps(edited_output, sort_keys=True, default=str).encode()).hexdigest()
+        result["review_state"] = "edited_proposal"
+        result["edited_by"] = str(payload.get("decided_by") or "analyst")
+        result["member_exceptions"] = member_exceptions
+    elif decision in {"keep_corroborated", "demote_candidate", "reject"}:
+        review_states = {
+            "keep_corroborated": "corroborated_interpretation",
+            "demote_candidate": "candidate",
+            "reject": "rejected",
+        }
+        result["review_state"] = review_states[decision]
+        result["maturity"] = review_states[decision]
+        result["promotion_eligible"] = decision != "reject"
+        result["learning_eligible"] = False
+        result["decided_by"] = str(payload.get("decided_by") or "analyst")
+        result["decided_at"] = utc_now_iso()
+        result["member_exceptions"] = member_exceptions
+        if decision == "reject":
+            result["rejected_by"] = result["decided_by"]
+            result["rejected_at"] = result["decided_at"]
+    else:
+        if payload.get("analyst_confirmed") is not True:
+            raise HTTPException(status_code=400, detail="explicit analyst confirmation is required")
+        decision_id = "assistant-workflow-" + hashlib.sha256(f"{result_id}:{result.get('output_digest')}".encode()).hexdigest()[:24]
+        confirmed_members = [item for item in result.get("review_members") or [] if str(item.get("member_id")) not in member_exceptions]
+        governed_value = {"confirmed_members": [item.get("proposed_value") for item in confirmed_members], "source_output_digest": result.get("output_digest")} if result.get("review_mode") == "cohort" else result.get("output") or {}
+        if result.get("review_mode") == "cohort" and not confirmed_members:
+            raise HTTPException(status_code=400, detail="at least one cohort member must remain for confirmation")
+        ledger, canonical_decision, appended = append_decision(
+            decision_ledger_for_status(status),
+            {
+                "decision_id": decision_id,
+                "decision_action": "confirm_candidate",
+                "subject_ref": {"id": result_id, "kind": "assistant_workflow_result"},
+                "scope": dict(result.get("scope") or {}),
+                "property": "governed_assistant_output",
+                "value": json.dumps(governed_value, sort_keys=True, ensure_ascii=False),
+                "authority": "explicit_user_confirmation",
+                "maturity": "analyst_confirmed",
+                "review_status": "accepted",
+                "evidence_refs": sorted({str(ref) for item in confirmed_members for ref in item.get("evidence_refs") or []}) if result.get("review_mode") == "cohort" else list(result.get("evidence_refs") or []),
+                "created_by": str(payload.get("decided_by") or "analyst"),
+                "provenance": {"writer_class": "analyst_interaction", "workflow_result_ref": result_id, "output_digest": result.get("output_digest")},
+            }, analysis_id=analysis_id,
+        )
+        status["canonical_decision_ledger"] = ledger
+        write_decision_ledger_file(status)
+        result["review_state"] = "confirmed"
+        result["maturity"] = "analyst_confirmed"
+        result["canonical_projection_ref"] = canonical_decision["decision_id"]
+        result["confirmed_by"] = str(payload.get("decided_by") or "analyst")
+        result["confirmed_at"] = utc_now_iso()
+        result["confirmation_appended"] = appended
+        result["member_exceptions"] = member_exceptions
+        result["confirmed_member_ids"] = [item.get("member_id") for item in confirmed_members]
+        settings = status.get("assistant_settings") or default_assistance_settings(scope_id=analysis_id)
+        if settings.get("learning_consent") in {"confirmed_decisions_only", "user_needs_with_consent"}:
+            try:
+                additions = project_confirmed_workflow_result(
+                    analysis_id=analysis_id,
+                    result=result,
+                    canonical_decision=canonical_decision,
+                    approved_by=result["confirmed_by"],
+                )
+                projections = merge_learning_projections(status.get("confirmed_learning_projections") or [], additions)
+                status["confirmed_learning_projections"] = projections
+                result["learning_projection_refs"] = [item["projection_id"] for item in additions]
+                result["learning_projection_status"] = "projected" if additions else "not_applicable"
+                atomic_write_json(
+                    RESULTS_DIR / analysis_id / "confirmed_learning_projections.json",
+                    {"schema": "datascene.confirmed_learning_projection_bundle.v0.1", "analysis_id": analysis_id, "projections": projections},
+                )
+            except (TypeError, ValueError) as exc:
+                result["learning_projection_status"] = "withheld"
+                result["learning_projection_failure"] = str(exc)
+        else:
+            result["learning_projection_status"] = "consent_not_granted"
+    append_analysis_event(status, "assistant_workflow_result_reviewed", details={
+        "result_id": result_id,
+        "decision": decision,
+        "review_state": result.get("review_state"),
+        "learning_projection_status": result.get("learning_projection_status"),
+        "learning_projection_refs": result.get("learning_projection_refs") or [],
+    })
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_workflow_results.json", {"schema": "datascene.assistance_workflow_results.v0.1", "analysis_id": analysis_id, "results": results})
+    return {"analysis_id": analysis_id, "result": result, "decision": decision}
+
+
+@app.get("/api/ai-tools/learning-projections/{analysis_id}", response_model=dict)
+async def get_ai_tools_learning_projections(analysis_id: str) -> dict:
+    """Expose only governed projections derived from confirmed decisions."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    projections = status.get("confirmed_learning_projections") or []
+    return {
+        "schema": "datascene.confirmed_learning_projection_bundle.v0.1",
+        "analysis_id": analysis_id,
+        "projections": projections,
+        "excluded_input_kinds": [
+            "raw_mcp_traffic", "raw_api_traffic", "model_response",
+            "unsupported_deduction", "rejected_candidate", "unconfirmed_cluster",
+        ],
+    }
+
+
+@app.get("/api/ai-tools/providers", response_model=dict)
+async def get_ai_tools_provider_profiles() -> dict:
+    """Expose readiness and network boundaries without exposing credentials."""
+    return {"schema": "datascene.assistance_provider_profiles.v0.1", "providers": assistance_provider_profiles()}
+
+
+@app.get("/api/ai-tools/providers/{provider_id}/capabilities", response_model=dict)
+async def get_ai_tools_provider_capabilities(provider_id: str) -> dict:
+    """Discover configured capabilities without exposing provider credentials."""
+    if provider_id == "local_datascene":
+        return {"provider_id": provider_id, "models": [provider_id], "selected_model": provider_id, "duration_ms": 0}
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(discover_capabilities, provider_id), timeout=65)
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="provider capability discovery timed out") from exc
+    except ProviderAdapterError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/ai-tools/settings-manifest", response_model=dict)
+async def get_ai_tools_settings_manifest() -> dict:
+    """Expose the complete inspectable configuration behind the minimal chat UI."""
+    return build_assistance_settings_manifest()
+
+
+@app.get("/api/ai-tools/settings/{analysis_id}", response_model=dict)
+async def get_ai_tools_settings(analysis_id: str) -> dict:
+    """Return the restrained, analysis-owned assistant preferences."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return status.get("assistant_settings") or default_assistance_settings(scope_id=analysis_id)
+
+
+@app.put("/api/ai-tools/settings/{analysis_id}", response_model=dict)
+async def update_ai_tools_settings(analysis_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Persist non-secret assistant preferences without weakening governance."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    try:
+        settings = validate_assistance_settings(payload, scope_id=analysis_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    settings["updated_at"] = utc_now_iso()
+    settings["updated_by"] = str(payload.get("updated_by") or "analyst")
+    status["assistant_settings"] = settings
+    append_analysis_event(status, "assistant_settings_updated", details={
+        "preferred_provider_id": settings["preferred_provider_id"],
+        "disclosure_mode": settings["disclosure_mode"],
+        "retention": settings["retention"],
+        "learning_consent": settings["learning_consent"],
+    })
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_settings.json", settings)
+    return settings
+
+
+@app.get("/api/ai-tools/communication-consent/{analysis_id}", response_model=dict)
+async def get_ai_tools_communication_consent(analysis_id: str) -> dict:
+    """Return the inspectable user-needs consent state for this analysis."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return status.get("assistant_communication_consent") or {
+        "schema": "datascene.user_communication_consent.v0.1",
+        "consent_id": f"consent:{analysis_id}:user-needs",
+        "analysis_id": analysis_id,
+        "purposes": ["deliver_requested_assistance"],
+        "consent_status": "not_requested",
+        "retention": "project",
+        "learning_eligible": False,
+    }
+
+
+@app.put("/api/ai-tools/communication-consent/{analysis_id}", response_model=dict)
+async def update_ai_tools_communication_consent(analysis_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Grant or withdraw explicit user-needs research consent."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    consent_status = str(payload.get("consent_status") or "")
+    if consent_status not in {"granted", "declined", "withdrawn"}:
+        raise HTTPException(status_code=400, detail="consent_status must be granted, declined, or withdrawn")
+    if payload.get("analyst_confirmed") is not True:
+        raise HTTPException(status_code=400, detail="explicit analyst confirmation is required")
+    retention = str(payload.get("retention") or "project")
+    if retention not in {"session", "project", "until_withdrawn"}:
+        raise HTTPException(status_code=400, detail="unsupported communication retention")
+    now = utc_now_iso()
+    record = {
+        "schema": "datascene.user_communication_consent.v0.1",
+        "consent_id": f"consent:{analysis_id}:user-needs",
+        "analysis_id": analysis_id,
+        "purposes": ["deliver_requested_assistance", "user_needs_research"] if consent_status == "granted" else ["deliver_requested_assistance"],
+        "consent_status": consent_status,
+        "retention": retention,
+        "confirmed_by": str(payload.get("confirmed_by") or "analyst"),
+        "updated_at": now,
+        "granted_at": now if consent_status == "granted" else None,
+        "withdrawn_at": now if consent_status == "withdrawn" else None,
+        "learning_eligible": False,
+    }
+    status["assistant_communication_consent"] = record
+    deletion = None
+    if consent_status == "withdrawn":
+        deletion = redact_assistant_communications(
+            status,
+            deleted_at=now,
+            deleted_by=record["confirmed_by"],
+            reason="user-needs consent withdrawn",
+        )
+    append_analysis_event(status, "assistant_communication_consent_updated", details={
+        "consent_id": record["consent_id"], "consent_status": consent_status, "retention": retention,
+    })
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_communication_consent.json", record)
+    if deletion is not None:
+        atomic_write_json(RESULTS_DIR / analysis_id / "assistant_user_communications.json", {
+            "schema": "datascene.user_communications.v0.1", "analysis_id": analysis_id,
+            "communications": [], "tombstones": deletion["tombstones"],
+        })
+        atomic_write_json(RESULTS_DIR / analysis_id / "assistant_conversation_record.json", {
+            "schema": "datascene.assistant_conversation_record.v0.1", "analysis_id": analysis_id,
+            "turns": status.get("assistant_conversation_record") or [],
+        })
+        record["withdrawal_deletion"] = {"deleted_count": deletion["deleted_count"], "raw_content_retained": False}
+    return record
+
+
+@app.delete("/api/ai-tools/user-communications/{analysis_id}", response_model=dict)
+async def delete_ai_tools_user_communications(analysis_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Governedly redact retained user text while preserving content-free audit tombstones."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    if payload.get("analyst_confirmed") is not True:
+        raise HTTPException(status_code=400, detail="explicit analyst confirmation is required")
+    deleted_at = utc_now_iso()
+    deletion = redact_assistant_communications(
+        status, deleted_at=deleted_at,
+        deleted_by=str(payload.get("deleted_by") or "analyst"),
+        reason=str(payload.get("reason") or "consent withdrawal or governed deletion"),
+    )
+    append_analysis_event(status, "assistant_user_communications_deleted", details={"deleted_count": deletion["deleted_count"], "raw_content_retained": False})
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_user_communications.json", {"schema": "datascene.user_communications.v0.1", "analysis_id": analysis_id, "communications": [], "tombstones": deletion["tombstones"]})
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_conversation_record.json", {"schema": "datascene.assistant_conversation_record.v0.1", "analysis_id": analysis_id, "turns": status.get("assistant_conversation_record") or []})
+    return {"analysis_id": analysis_id, "deleted_count": deletion["deleted_count"], "tombstones": deletion["tombstones"]}
+
+
+@app.post("/api/ai-tools/chat/respond", response_model=dict)
+async def respond_to_ai_tools_chat(payload: Dict[str, Any] = Body(...)) -> dict:
+    """Run one bounded assistant turn without granting canonical authority."""
+    started_at = utc_now_iso()
+    started_clock = time.perf_counter()
+    traffic_id = f"traffic:{uuid.uuid4()}"
+    correlation_id = str(payload.get("correlation_id") or f"correlation:{uuid.uuid4()}")
+    raw_context = dict(payload.get("context") or {})
+    raw_refs = [str(ref) for ref in raw_context.get("attachment_refs") or []]
+    raw_analysis_ref = next((ref for ref in raw_refs if ref.startswith("analysis:")), "")
+    analysis_id = raw_analysis_ref.removeprefix("analysis:").strip()
+    status = get_analysis_entry(analysis_id) if analysis_id else None
+    context: Dict[str, Any] | None = None
+    provider_id = str(payload.get("provider_id") or "local_datascene")
+
+    def persist_traffic(response_state: str, response_material: Optional[Dict[str, Any]] = None, failure_code: str = "") -> Optional[dict]:
+        if status is None:
+            return None
+        provider = next((item for item in assistance_provider_profiles() if item.get("provider_id") == provider_id), None) or {}
+        destination = str((provider.get("destinations") or ["local"])[0])
+        channel = "mcp" if destination == "approved_mcp" else "api" if destination == "approved_api" else "internal"
+        effective_scope = dict((context or {}).get("scope") or {"level": "installation"})
+        resolution_receipt = dict(((context or {}).get("resolved_evidence") or {}).get("resolution_receipt") or {})
+        provider_execution = dict((response_material or {}).get("provider_execution") or {})
+        record = build_traffic_provenance(
+            traffic_id=traffic_id,
+            correlation_id=correlation_id,
+            channel=channel,
+            scope=effective_scope,
+            provider_id=provider_id,
+            destination=destination,
+            started_at=started_at,
+            completed_at=utc_now_iso(),
+            duration_ms=(time.perf_counter() - started_clock) * 1000.0,
+            request_material={"prompt": str(payload.get("prompt") or ""), "context": raw_context, "provider_id": provider_id},
+            response_state=response_state,
+            response_material=response_material,
+            disclosed_record_refs=raw_refs,
+            disclosed_record_digests=list(resolution_receipt.get("record_digests") or []),
+            failure_code=failure_code,
+            usage=provider_execution.get("usage") if provider_execution else None,
+            estimated_cost=provider_execution.get("estimated_cost") if provider_execution else None,
+        )
+        records = status.setdefault("assistant_traffic_records", [])
+        records.append(record)
+        del records[:-1000]
+        append_analysis_event(status, "assistant_traffic_recorded", details={
+            "traffic_id": traffic_id, "correlation_id": correlation_id,
+            "provider_id": provider_id, "response_state": response_state,
+        })
+        persist_analysis_record_for_status(status)
+        atomic_write_json(RESULTS_DIR / analysis_id / "assistant_traffic_records.json", {
+            "schema": "datascene.assistant_traffic_record.v0.1", "analysis_id": analysis_id, "records": records,
+        })
+        return record
+    try:
+        context_payload = raw_context
+        context = build_context_bundle(
+            context_id=str(context_payload.get("context_id") or f"context:{uuid.uuid4()}"),
+            scope=dict(context_payload.get("scope") or {}),
+            attachment_refs=list(context_payload.get("attachment_refs") or []),
+            panel_id=context_payload.get("panel_id"),
+            source_revision=context_payload.get("source_revision"),
+            attachment_records=list(context_payload.get("attachment_records") or []),
+        )
+        analysis_ref = next(
+            (str(ref) for ref in context.get("attachment_refs", []) if str(ref).startswith("analysis:")),
+            "",
+        )
+        analysis_id = analysis_ref.removeprefix("analysis:").strip()
+        status = get_analysis_entry(analysis_id) if analysis_id else status
+        settings = (status or {}).get("assistant_settings") or default_assistance_settings(scope_id=analysis_id or "installation")
+        provider_id = str(payload.get("provider_id") or "local_datascene")
+        provider = next((item for item in assistance_provider_profiles() if item.get("provider_id") == provider_id), None)
+        if settings.get("disclosure_mode") == "local_only" and provider and provider.get("network_access"):
+            raise ValueError("assistant settings prohibit network disclosure")
+        if provider and provider.get("network_access"):
+            monthly_limit = float((settings.get("cost_limits") or {}).get("monthly") or 0)
+            recorded_cost = sum(
+                float((((turn.get("response") or {}).get("provider_execution") or {}).get("estimated_cost") or {}).get("amount") or 0)
+                for turn in ((status or {}).get("assistant_conversation_record") or [])
+            )
+            if monthly_limit > 0 and recorded_cost >= monthly_limit:
+                raise ValueError("assistant monthly cost limit has been reached")
+        resolution = resolve_explicit_evidence(
+            analysis_id=analysis_id,
+            scope=dict(context.get("scope") or {}),
+            source_revision=str(context.get("source_revision") or ""),
+            attachment_refs=list(context.get("attachment_refs") or []),
+            attachment_records=list(context.get("attachment_records") or []),
+        ) if analysis_id else {
+            "schema": "datascene.assistant_evidence_resolution.v0.1",
+            "analysis_id": "",
+            "resolved_records": [],
+            "refused_records": [],
+            "resolution_receipt": {"scope_widened": False, "resolved_record_count": 0},
+        }
+        context["resolved_evidence"] = resolution
+        response = await asyncio.to_thread(
+            lambda: execute_assistant_response(
+                response_id=str(payload.get("response_id") or f"response:{uuid.uuid4()}"),
+                provider_id=provider_id,
+                prompt=str(payload.get("prompt") or ""),
+                context=context,
+                disclosure_authorized=payload.get("disclosure_authorized") is True,
+                correlation_id=correlation_id,
+            )
+        )
+        turn_cost = float(((response.get("provider_execution") or {}).get("estimated_cost") or {}).get("amount") or 0)
+        per_turn_limit = float((settings.get("cost_limits") or {}).get("per_turn") or 0)
+        if per_turn_limit > 0 and turn_cost > per_turn_limit:
+            raise ValueError("provider response exceeded the configured per-turn cost limit")
+        if status is not None and settings.get("retention") != "session":
+            retained_prompt = str(payload.get("prompt") or "") if settings.get("audit", {}).get("retain_prompts_with_analysis", True) else "[prompt not retained by analyst setting]"
+            turn = build_assistant_turn_record(
+                turn_id=str(payload.get("turn_id") or f"turn:{uuid.uuid4()}"),
+                analysis_id=analysis_id,
+                prompt=retained_prompt,
+                context=context,
+                response=response,
+            )
+            conversation = status.setdefault("assistant_conversation_record", [])
+            conversation.append(turn)
+            del conversation[:-500]
+            consent_record = status.get("assistant_communication_consent") or {}
+            purposes = ["deliver_requested_assistance"]
+            consent_status = "not_requested"
+            consent_ref = ""
+            if consent_record.get("consent_status") == "granted" and "user_needs_research" in (consent_record.get("purposes") or []):
+                purposes.append("user_needs_research")
+                consent_status = "granted"
+                consent_ref = str(consent_record.get("consent_id") or "")
+            communication = build_user_communication_record(
+                communication_id=f"communication:{turn['turn_id']}",
+                scope=dict(context.get("scope") or {}),
+                question_or_message=retained_prompt,
+                purposes=purposes,
+                consent_status=consent_status,
+                retention=str(settings.get("retention") or "project"),
+            )
+            communication["consent_ref"] = consent_ref or None
+            communication["recorded_at"] = utc_now_iso()
+            communication["turn_ref"] = turn["turn_id"]
+            communications = status.setdefault("assistant_user_communications", [])
+            communications.append(communication)
+            del communications[:-500]
+            append_analysis_event(
+                status,
+                "assistant_turn_recorded",
+                details={
+                    "turn_id": turn["turn_id"],
+                    "response_id": response["response_id"],
+                    "claim_status": response["claim_status"],
+                    "evidence_ref_count": len(response.get("evidence_refs") or []),
+                },
+            )
+            persist_analysis_record_for_status(status)
+            atomic_write_json(
+                RESULTS_DIR / analysis_id / "assistant_conversation_record.json",
+                {
+                    "schema": "datascene.assistant_conversation_record.v0.1",
+                    "analysis_id": analysis_id,
+                    "turns": conversation,
+                },
+            )
+            atomic_write_json(
+                RESULTS_DIR / analysis_id / "assistant_user_communications.json",
+                {
+                    "schema": "datascene.user_communications.v0.1",
+                    "analysis_id": analysis_id,
+                    "communications": communications,
+                    "tombstones": status.get("assistant_user_communication_tombstones") or [],
+                },
+            )
+            response["analysis_record_ref"] = f"analysis:{analysis_id}:assistant_conversation:{turn['turn_id']}"
+        traffic = persist_traffic("succeeded", response_material=response)
+        if traffic:
+            response["traffic_record_ref"] = f"analysis:{analysis_id}:assistant_traffic:{traffic_id}"
+            response["correlation_id"] = correlation_id
+        return response
+    except asyncio.CancelledError:
+        persist_traffic("cancelled", failure_code="CancelledError")
+        raise
+    except (TypeError, ValueError, ProviderAdapterError) as exc:
+        persist_traffic("withheld" if "authorization" in str(exc).lower() or "prohibit" in str(exc).lower() else "failed", failure_code=type(exc).__name__)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/ai-tools/chat/record/{analysis_id}", response_model=dict)
+async def get_ai_tools_chat_record(analysis_id: str) -> dict:
+    """Inspect the governed chat record retained with an analysis."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return {
+        "schema": "datascene.assistant_conversation_record.v0.1",
+        "analysis_id": analysis_id,
+        "turns": status.get("assistant_conversation_record") or [],
+    }
+
+
+@app.get("/api/ai-tools/traffic/record/{analysis_id}", response_model=dict)
+async def get_ai_tools_traffic_record(analysis_id: str) -> dict:
+    """Inspect content-free transport receipts retained with an analysis."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return {
+        "schema": "datascene.assistant_traffic_record.v0.1",
+        "analysis_id": analysis_id,
+        "records": status.get("assistant_traffic_records") or [],
+    }
+
+
+@app.get("/api/ai-tools/review-cohorts/{analysis_id}", response_model=dict)
+async def get_ai_tools_review_cohorts(analysis_id: str) -> dict:
+    """Return the reversible second-best interpretation layer for an analysis."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return status.get("assistant_review_cohorts") or {
+        "schema": "datascene.assistant_review_cohorts.v0.1",
+        "analysis_id": analysis_id,
+        "scope": {"level": "analysis", "analysis_id": analysis_id},
+        "cohorts": [],
+    }
+
+
+@app.post("/api/ai-tools/review-cohorts/{analysis_id}/cluster", response_model=dict)
+async def cluster_ai_tools_review_candidates(
+    analysis_id: str,
+    payload: Dict[str, Any] = Body(...),
+) -> dict:
+    """Build source-linked review cohorts; this does not confirm them."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    record = build_review_cohorts(
+        analysis_id=analysis_id,
+        scope=dict(payload.get("scope") or {
+            "level": "analysis",
+            "project_id": status.get("project_id"),
+            "analysis_id": analysis_id,
+        }),
+        candidates=list(payload.get("candidates") or []),
+    )
+    status["assistant_review_cohorts"] = record
+    append_analysis_event(status, "assistant_review_cohorts_clustered", details={
+        "cohort_count": len(record.get("cohorts") or []),
+        "candidate_count": sum(int(item.get("member_count") or 0) for item in record.get("cohorts") or []),
+    })
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_review_cohorts.json", record)
+    return record
+
+
+@app.post("/api/ai-tools/review-cohorts/{analysis_id}/{cohort_id}/decision", response_model=dict)
+async def decide_ai_tools_review_cohort(
+    analysis_id: str,
+    cohort_id: str,
+    payload: Dict[str, Any] = Body(...),
+) -> dict:
+    """Promote, retain, demote, or reject a cohort with optional member exceptions."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    current = status.get("assistant_review_cohorts")
+    if not isinstance(current, dict):
+        raise HTTPException(status_code=404, detail="Review cohort record not found")
+    try:
+        record = decide_review_cohort(
+            current,
+            cohort_id=cohort_id,
+            decision=str(payload.get("decision") or ""),
+            decided_by=str(payload.get("decided_by") or "analyst"),
+            analyst_confirmed=payload.get("analyst_confirmed") is True,
+            member_exceptions=list(payload.get("member_exceptions") or []),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    status["assistant_review_cohorts"] = record
+    append_analysis_event(status, "assistant_review_cohort_decided", details={
+        "cohort_id": cohort_id,
+        "decision": payload.get("decision"),
+        "member_exceptions": list(payload.get("member_exceptions") or []),
+    })
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_review_cohorts.json", record)
+    return record
+
+
+@app.get("/api/ai-tools/projections/{analysis_id}", response_model=dict)
+async def get_ai_tools_projection_proposals(analysis_id: str) -> dict:
+    """Inspect governed Scene Card/report overlay proposals for an analysis."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    return status.get("assistant_projection_proposals") or {
+        "schema": "datascene.assistant_projection_proposals.v0.1",
+        "analysis_id": analysis_id,
+        "projections": [],
+    }
+
+
+@app.post("/api/ai-tools/projections/{analysis_id}/prepare", response_model=dict)
+async def prepare_ai_tools_projection_proposals(analysis_id: str, payload: Dict[str, Any] = Body(default={})) -> dict:
+    """Prepare overlay proposals without mutating Scene Cards, reports, or Master Schema."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    cohorts = status.get("assistant_review_cohorts")
+    if not isinstance(cohorts, dict):
+        raise HTTPException(status_code=404, detail="Review cohort record not found")
+    record = build_projection_proposals(
+        analysis_id=analysis_id,
+        cohort_record=cohorts,
+        cohort_ids=list(payload.get("cohort_ids") or []),
+    )
+    status["assistant_projection_proposals"] = record
+    append_analysis_event(status, "assistant_projection_proposals_prepared", details={"projection_count": len(record["projections"])})
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_projection_proposals.json", record)
+    return record
+
+
+@app.post("/api/ai-tools/projections/{analysis_id}/{projection_id}/decision", response_model=dict)
+async def decide_ai_tools_projection_proposal(analysis_id: str, projection_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Review a proposal; approved content remains a noncanonical overlay."""
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    current = status.get("assistant_projection_proposals")
+    if not isinstance(current, dict):
+        raise HTTPException(status_code=404, detail="Projection proposal record not found")
+    try:
+        record = decide_projection(
+            current, projection_id=projection_id, decision=str(payload.get("decision") or ""),
+            decided_by=str(payload.get("decided_by") or "analyst"),
+            analyst_confirmed=payload.get("analyst_confirmed") is True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    status["assistant_projection_proposals"] = record
+    append_analysis_event(status, "assistant_projection_proposal_decided", details={"projection_id": projection_id, "decision": payload.get("decision")})
+    persist_analysis_record_for_status(status)
+    atomic_write_json(RESULTS_DIR / analysis_id / "assistant_projection_proposals.json", record)
+    return record
 
 
 @app.post("/api/ai-agent/feature-starters/write", response_model=dict)
@@ -13908,6 +14675,8 @@ async def write_ai_agent_scene_card_report_draft(analysis_id: str) -> dict:
 
     sections: List[Dict[str, Any]] = []
     evidence_refs: List[Dict[str, Any]] = []
+    projection_record = status.get("assistant_projection_proposals")
+    used_projection_ids: set[str] = set()
     for index, card in enumerate(cards[:12], start=1):
         if not isinstance(card, dict):
             continue
@@ -13915,6 +14684,14 @@ async def write_ai_agent_scene_card_report_draft(analysis_id: str) -> dict:
         start = time_range.get("start_seconds", card.get("start_seconds", 0))
         end = time_range.get("end_seconds", card.get("end_seconds", start))
         heading = str(card.get("title") or f"Scene {index}")
+        scene_refs = [
+            f"scene_card:{value}"
+            for value in (card.get("scene_id"), card.get("scene_card_id"), card.get("id"), card.get("title"))
+            if str(value or "").strip()
+        ]
+        scene_overlays = approved_projections_for_target(
+            projection_record, target_refs=scene_refs, target_kind="scene_card",
+        )
         summary = str(
             card.get("overview")
             or card.get("summary")
@@ -13974,12 +14751,31 @@ async def write_ai_agent_scene_card_report_draft(analysis_id: str) -> dict:
             body_parts.append(f"Meaning / plot: {meaning_summary}")
         if speech_lines:
             body_parts.append("Said in scene:\n" + "\n".join(speech_lines))
+        for overlay in scene_overlays:
+            used_projection_ids.add(str(overlay.get("projection_id") or ""))
+            body_parts.append(
+                "Analyst-approved interpretation overlay (noncanonical):\n"
+                + str(overlay.get("proposed_text") or "")
+                + "\nEvidence: " + ", ".join(overlay.get("evidence_refs") or [])
+                + "\nLenses: " + ", ".join(overlay.get("lens_refs") or [])
+            )
         sections.append(
             {
                 "heading": heading,
                 "body": "\n\n".join(body_parts),
             }
         )
+
+    for overlay in approved_projections_for_target(projection_record, target_kind="report"):
+        used_projection_ids.add(str(overlay.get("projection_id") or ""))
+        sections.append({
+            "heading": "Analyst-approved cross-lens interpretation",
+            "body": str(overlay.get("proposed_text") or "")
+                + "\n\nStatus: noncanonical analyst-approved overlay"
+                + "\nEvidence: " + ", ".join(overlay.get("evidence_refs") or [])
+                + "\nLenses: " + ", ".join(overlay.get("lens_refs") or []),
+        })
+        evidence_refs.extend({"evidence_id": ref, "label": "Assistant projection evidence", "target": overlay.get("target_ref")} for ref in overlay.get("evidence_refs") or [])
         evidence_refs.append(
             {
                 "evidence_id": card.get("scene_card_id") or card.get("id") or f"scene-card:{index}",
@@ -14000,13 +14796,15 @@ async def write_ai_agent_scene_card_report_draft(analysis_id: str) -> dict:
     append_analysis_event(
         status,
         "ai_agent_scene_card_report_draft_written",
-        details={"path": str(output_path), "scene_count": len(sections)},
+        details={"path": str(output_path), "scene_count": len(cards[:12]), "approved_overlay_count": len(used_projection_ids)},
     )
+    persist_analysis_record_for_status(status)
     return {
         "status": "written",
         "analysis_id": analysis_id,
         "path": str(output_path),
-        "scene_count": len(sections),
+        "scene_count": len(cards[:12]),
+        "approved_overlay_count": len(used_projection_ids),
         "markdown": markdown,
     }
 
@@ -14971,7 +15769,7 @@ async def evaluate_ontology_application(payload: Dict[str, Any] = Body(...)) -> 
 
 
 @app.get("/api/forensic-board/{analysis_id}", response_model=dict)
-async def get_forensic_evidence_board(analysis_id: str, project_id: str, workspace_id: str = "default", blind_review_id: Optional[str] = None, authorization: Optional[str] = Header(default=None)) -> dict:
+def get_forensic_evidence_board(analysis_id: str, project_id: str, workspace_id: str = "default", blind_review_id: Optional[str] = None, authorization: Optional[str] = Header(default=None)) -> dict:
     _, _, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     try:
         board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
@@ -14987,7 +15785,7 @@ async def get_forensic_evidence_board(analysis_id: str, project_id: str, workspa
 
 
 @app.get("/api/forensic-board/{analysis_id}/master-schema-candidates", response_model=dict)
-async def get_forensic_master_schema_candidates(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+def get_forensic_master_schema_candidates(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
     _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     master = status.get("vaa1_annotation_master_schema") or {}
     if not isinstance(master, dict):
@@ -15005,7 +15803,7 @@ async def get_forensic_master_schema_candidates(analysis_id: str, project_id: st
 
 
 @app.get("/api/forensic-board/{analysis_id}/lenses/media", response_model=dict)
-async def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
     _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     try:
         # Reconcile and durably surface all source metadata before any lens
@@ -15124,7 +15922,7 @@ async def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_i
 
 
 @app.get("/api/forensic-board/{analysis_id}/lenses/communication", response_model=dict)
-async def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
     _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     try:
         board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
@@ -15191,6 +15989,80 @@ async def get_forensic_communication_lens(analysis_id: str, project_id: str, wor
         }
         persist_analysis_record_for_status(status)
         projection["profile_artifact"] = status["results"]["forensic_analysis"]["communicational_profile"]
+        return projection
+    except (EvidenceBoardError, ForensicLensError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/forensic-board/{analysis_id}/lenses/behavioral", response_model=dict)
+def get_forensic_behavioral_lens(
+    analysis_id: str,
+    project_id: str,
+    workspace_id: str = "default",
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Hydrate the Behavioral Forensics profile without creating semantic truth."""
+    _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    try:
+        board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        result_dir = RESULTS_DIR / analysis_id
+        results = status.get("results") if isinstance(status.get("results"), dict) else {}
+        visual = results.get("visual_analysis") if isinstance(results.get("visual_analysis"), dict) else {}
+
+        movement = (
+            status.get("body_movement_detections")
+            or visual.get("body_movement_detections")
+            or read_json_any_artifact(result_dir / "body_movement_detections.json")
+            or {}
+        )
+        if not movement:
+            movement = build_body_movement_detections(status)
+            if movement.get("measurement_count"):
+                movement_path = result_dir / "body_movement_detections.json"
+                atomic_write_json(movement_path, movement)
+                status["body_movement_detections"] = movement
+                status.setdefault("results", {}).setdefault("visual_analysis", {})["body_movement_detections"] = movement
+                status.setdefault("output_files", {})["body_movement_detections"] = str(movement_path)
+
+        def behavioral_artifact(key: str) -> dict:
+            value = artifact_payload_from_status_any(status, key)
+            if not isinstance(value, (dict, list)):
+                value = visual.get(key)
+            if not isinstance(value, (dict, list)):
+                value = read_json_any_artifact(result_dir / f"{key}.json")
+            if not isinstance(value, (dict, list)):
+                value = {}
+            return value if isinstance(value, dict) else {"items": value if isinstance(value, list) else []}
+
+        artifacts = {
+            "annotation_corrections": behavioral_artifact("annotation_corrections"),
+            "body_movement_detections": movement,
+            "pose_detections": behavioral_artifact("pose_detections"),
+            "line_of_sight_measurements": behavioral_artifact("line_of_sight_measurements"),
+            "gesture_action_candidates": behavioral_artifact("gesture_action_candidates"),
+            "behavioral_interaction_candidates": behavioral_artifact("behavioral_interaction_candidates"),
+            "lip_activity_measurements": behavioral_artifact("lip_activity_measurements") or behavioral_artifact("active_speaker_synchrony"),
+        }
+        projection = project_forensic_lens(
+            board,
+            lens="behavioral",
+            project_id=project_id,
+            workspace_id=workspace_id,
+            analysis_id=analysis_id,
+            artifacts=artifacts,
+        )
+        profile = projection.get("profile", {}).get("behavioral", {})
+        profile_path = result_dir / "behavioral_forensic_profile.json"
+        atomic_write_json(profile_path, profile)
+        status.setdefault("output_files", {})["behavioral_forensic_profile"] = str(profile_path)
+        status.setdefault("results", {}).setdefault("forensic_analysis", {})["behavioral_profile"] = {
+            "schema": profile.get("schema"),
+            "path": str(profile_path),
+            "profile_sha256": profile.get("profile_sha256"),
+            "generated_at": profile.get("generated_at"),
+        }
+        persist_analysis_record_for_status(status)
+        projection["profile_artifact"] = status["results"]["forensic_analysis"]["behavioral_profile"]
         return projection
     except (EvidenceBoardError, ForensicLensError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

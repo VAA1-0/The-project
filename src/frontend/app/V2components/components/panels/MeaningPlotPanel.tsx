@@ -8691,11 +8691,6 @@ export default function MeaningPlotPanel({
                     data-vaa1-meaning-network-wheel-zoom="true"
                     data-vaa1-meaning-network-resizable-workspace={meaningNetworkExpanded ? "true" : "false"}
                   >
-                    <defs>
-                      <marker id="meaning-network-edge-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
-                        <path d="M0,0 L0,6 L7,3 z" fill="context-stroke" />
-                      </marker>
-                    </defs>
                   <svg
                     ref={meaningNetworkGraphSvgRef}
                     viewBox={`0 0 ${meaningNetworkGraph.width} ${meaningNetworkGraph.height}`}
@@ -8714,6 +8709,11 @@ export default function MeaningPlotPanel({
                       touchAction: meaningNetworkPresenceDrag ? "none" : "auto",
                     }}
                   >
+                    <defs>
+                      <marker id="meaning-network-edge-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
+                        <path d="M0,0 L0,6 L7,3 z" fill="context-stroke" />
+                      </marker>
+                    </defs>
                     <rect
                       x={0}
                       y={0}
@@ -9252,6 +9252,41 @@ export default function MeaningPlotPanel({
                       data-vaa1-meaning-network-context-copy-item="true"
                     >
                       Copy {meaningNetworkContextMenu.kind}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const item = meaningNetworkContextMenu.node || meaningNetworkContextMenu.edge;
+                        if (item) {
+                          const isNode = meaningNetworkContextMenu.kind === "node";
+                          const ref = isNode
+                            ? `node:${(item as MeaningNetworkNode).node_id}`
+                            : `edge:${(item as MeaningNetworkEdge).edge_id}`;
+                          const label = isNode
+                            ? renamedMeaningNetworkMarkers[(item as MeaningNetworkNode).node_id] || (item as MeaningNetworkNode).label || "Node"
+                            : (item as MeaningNetworkEdge).edge_type || "Edge";
+                          const evidenceRefs = item.evidence_refs || [];
+                          const sourceRange = meaningNetworkEvidenceTimeRange(evidenceRefs);
+                          eventBus.emit("assistantContextAttachment", {
+                            ref,
+                            label,
+                            kind: meaningNetworkContextMenu.kind,
+                            content: JSON.stringify(item).slice(0, 2000),
+                            analysisId: selectedVideoId || undefined,
+                            startSeconds: sourceRange?.start,
+                            endSeconds: sourceRange?.end,
+                            sourcePanel: "MeaningNetwork",
+                            claimId: isNode ? (item as MeaningNetworkNode).node_id : (item as MeaningNetworkEdge).edge_id,
+                            claimType: isNode ? (item as MeaningNetworkNode).node_type : "meaning_network_edge",
+                            tracebackRecordIds: meaningNetworkTracebackRefs(evidenceRefs),
+                          });
+                        }
+                        setMeaningNetworkContextMenu(null);
+                      }}
+                      className="block w-full rounded px-2 py-1.5 text-left text-[10px] text-cyan-200 hover:bg-cyan-950/40"
+                      data-vaa1-meaning-network-context-ask-assistant="true"
+                    >
+                      Ask Datascene about this
                     </button>
                     <button
                       type="button"

@@ -39,10 +39,12 @@ import AudioPanel from "./panels/AudioPanel";
 import { MenuBar } from "./MenuBar";
 import { eventBus } from "@/lib/golden-layout-lib/eventBus";
 import { startSourceClockSession, refreshSourceClock } from "@/lib/source-clock-events";
+import type { SourceClockTimeEvent } from "@/lib/source-clock-events";
 import { apiService } from "@/lib/api-service";
 import { installIdlePrecompute } from "@/lib/idle-precompute";
 import SourceClockBrowser from "./SourceClockBrowser";
 import PanelSourceClockConcordance from "./PanelSourceClockConcordance";
+import type { SourceClockContext } from "@/lib/source-clock";
 import { useUniversalPanelDisclosures } from "./useUniversalPanelDisclosures";
 import { activeProjectScopeId, type ProjectScopeViolation } from "@/lib/active-project-scope";
 import { VideoService } from "@/lib/video-service";
@@ -574,6 +576,17 @@ export default function LayoutHost({
     y: number;
     label: string;
     content: string;
+    attachmentRef: string;
+    attachmentKind: "evidence" | "selection" | "time_range";
+    analysisId?: string;
+    startSeconds?: number;
+    endSeconds?: number;
+    sourceRevision?: string;
+    sourcePanel?: string;
+    evidenceAuthority?: string;
+    claimId?: string;
+    claimType?: string;
+    tracebackRecordIds?: string[];
   } | null>(null);
   useEffect(() => installIdlePrecompute(), []);
   useEffect(() => startSourceClockSession(id => apiService.getSourceClockContext(id)), []);
@@ -753,7 +766,7 @@ export default function LayoutHost({
         <SourceClockBrowser />
         <PanelSourceClockConcordance componentName={componentName} category={category} />
         <GlobalPanelNavigation componentName={componentName} />
-        <div ref={disclosureScopeRef} className="min-h-0 flex-1">{children}</div>
+        <div ref={disclosureScopeRef} className="min-h-0 flex-1" data-vaa1-panel-surface={componentName || "UnknownPanel"}>{children}</div>
       </div>
       </LayoutHostContext.Provider>
       );
@@ -1275,11 +1288,40 @@ export default function LayoutHost({
             .replace(/\s+/g, " ")
             .trim()
             .slice(0, 120);
+          const evidenceElement = target?.closest("[data-vaa1-evidence-id]") as HTMLElement | null;
+          const evidenceId = evidenceElement?.dataset.vaa1EvidenceId?.trim();
+          const structuredElement = target?.closest("[data-vaa1-evidence-id], [data-claim-id], [data-traceback-record-ids]") as HTMLElement | null;
+          const timedElement = target?.closest("[data-sample-start], [data-source-start]") as HTMLElement | null;
+          const rangeStart = timedElement?.dataset.sampleStart ?? timedElement?.dataset.sourceStart;
+          const rangeEnd = timedElement?.dataset.sampleEnd ?? timedElement?.dataset.sourceEnd ?? rangeStart;
+          const panelElement = target?.closest("[data-vaa1-panel-surface]") as HTMLElement | null;
+          const sourceClock = eventBus.getLast<SourceClockContext>("sourceClockContextChanged");
+          const sourceTime = eventBus.getLast<SourceClockTimeEvent>("sourceClockTimeChanged");
+          const activeAnalysisId = eventBus.getLast<string>("videoIdChanged") || "unbound";
+          const effectiveStart = rangeStart ?? (sourceTime?.analysis_id === activeAnalysisId ? String(sourceTime.timestamp_seconds) : undefined);
+          const effectiveEnd = rangeEnd ?? effectiveStart;
+          const tracebackText = structuredElement?.dataset.tracebackRecordIds || evidenceElement?.dataset.tracebackRecordIds || "";
+          const tracebackRecordIds = tracebackText.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
           setFallbackContextMenu({
             x: event.clientX,
             y: event.clientY,
             label: label || "No governed record selected",
             content,
+            attachmentRef: evidenceId
+              ? `evidence:${evidenceId}`
+              : effectiveStart !== undefined && effectiveEnd !== undefined
+                ? `time-range:${activeAnalysisId}:${effectiveStart}:${effectiveEnd}`
+                : `selection:${activeAnalysisId}:${Date.now()}`,
+            attachmentKind: evidenceId ? "evidence" : effectiveStart !== undefined ? "time_range" : "selection",
+            analysisId: activeAnalysisId !== "unbound" ? activeAnalysisId : undefined,
+            startSeconds: effectiveStart !== undefined && Number.isFinite(Number(effectiveStart)) ? Number(effectiveStart) : undefined,
+            endSeconds: effectiveEnd !== undefined && Number.isFinite(Number(effectiveEnd)) ? Number(effectiveEnd) : undefined,
+            sourceRevision: structuredElement?.dataset.sourceRevision || sourceClock?.clock_revision || undefined,
+            sourcePanel: structuredElement?.dataset.sourcePanel || panelElement?.dataset.vaa1PanelSurface || "UnknownPanel",
+            evidenceAuthority: structuredElement?.dataset.evidenceAuthority || evidenceElement?.dataset.evidenceAuthority || "panel_snapshot_unconfirmed",
+            claimId: structuredElement?.dataset.claimId || evidenceId || undefined,
+            claimType: structuredElement?.dataset.claimType || (evidenceId ? "panel_evidence" : effectiveStart !== undefined ? "source_time_range" : "panel_selection"),
+            tracebackRecordIds,
           });
         }}
         data-vaa1-default-context-regime="true"
@@ -1312,6 +1354,32 @@ export default function LayoutHost({
             }}
           >
             Copy content
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!fallbackContextMenu.content.trim()}
+            className="block w-full rounded px-2 py-1.5 text-left text-[10px] text-cyan-200 hover:bg-cyan-950/40 disabled:cursor-not-allowed disabled:opacity-35"
+            onClick={() => {
+              eventBus.emit("assistantContextAttachment", {
+                ref: fallbackContextMenu.attachmentRef,
+                label: fallbackContextMenu.label,
+                kind: fallbackContextMenu.attachmentKind,
+                content: fallbackContextMenu.content.slice(0, 2000),
+                analysisId: fallbackContextMenu.analysisId,
+                startSeconds: fallbackContextMenu.startSeconds,
+                endSeconds: fallbackContextMenu.endSeconds,
+                sourceRevision: fallbackContextMenu.sourceRevision,
+                sourcePanel: fallbackContextMenu.sourcePanel,
+                evidenceAuthority: fallbackContextMenu.evidenceAuthority,
+                claimId: fallbackContextMenu.claimId || fallbackContextMenu.attachmentRef,
+                claimType: fallbackContextMenu.claimType || fallbackContextMenu.attachmentKind,
+                tracebackRecordIds: fallbackContextMenu.tracebackRecordIds,
+              });
+              setFallbackContextMenu(null);
+            }}
+          >
+            Ask Datascene about this
           </button>
           {[
             "Open sheet",

@@ -12,6 +12,7 @@ import {
   publishSourceTime,
   subscribeSourceTime,
 } from "@/lib/source-clock-events";
+import GlobalAssistantField from "./GlobalAssistantField";
 
 function activeAnalysisId(): string {
   return (
@@ -128,9 +129,14 @@ export default function SourceClockBrowser() {
         {formatPreciseSourceTime(cursor)}
         {duration != null ? ` / ${formatPreciseSourceTime(duration)}` : ""}
       </span>
-      <span className={`ml-auto truncate ${message ? "text-amber-300" : "text-slate-500"}`}>
+      <span className={`hidden max-w-40 truncate xl:inline ${message ? "text-amber-300" : "text-slate-500"}`}>
         {message || (bound ? "global · revision bound" : analysisId ? "verifying…" : "no source")}
       </span>
+      <GlobalAssistantField
+        analysisId={analysisId}
+        cursor={cursor}
+        sourceRevision={context?.clock_revision}
+      />
     </form>
   );
 }

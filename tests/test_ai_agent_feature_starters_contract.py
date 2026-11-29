@@ -29,6 +29,19 @@ class AiAgentFeatureStartersContractTest(unittest.TestCase):
         self.assertEqual(manifest["schema"], "vaa1.ai_agent_feature_starters.v1")
         self.assertTrue(manifest["governance"]["no_hidden_network_calls"])
         self.assertTrue(manifest["governance"]["strong_copyleft_is_isolated_or_avoided"])
+        self.assertTrue(manifest["governance"]["llm_traffic_is_not_learning_material"])
+        self.assertIn("detector", manifest["governance"]["learning_targets"])
+        self.assertIn(
+            "cost_quality_workflow_optimization",
+            manifest["governance"]["learning_targets"],
+        )
+        self.assertIn(
+            "artifact_knowledge_search_collection",
+            manifest["governance"]["learning_targets"],
+        )
+        self.assertIn(
+            "minimum_sufficient_material", manifest["governance"]["assistant_roles"]
+        )
 
         feature_ids = {feature["feature_id"] for feature in manifest["features"]}
         self.assertEqual(
@@ -171,7 +184,30 @@ class AiAgentFeatureStartersContractTest(unittest.TestCase):
         self.assertEqual(request["execution_status"], "prepared_not_sent")
         self.assertTrue(request["governance"]["requires_explicit_operator_enablement"])
         self.assertTrue(request["governance"]["llm_output_is_annotation_not_detection_truth"])
+        self.assertFalse(request["governance"]["master_schema_write_allowed"])
+        self.assertFalse(request["governance"]["learning_eligible"])
         self.assertEqual(request["evidence_refs"][0]["evidence_id"], "scene-card:1")
+
+    def test_ai_tools_assistance_is_a_bounded_proposal(self):
+        suggestion = starters.build_ai_tools_assistance(
+            suggestion_id="suggestion-1",
+            role="minimum_sufficient_material",
+            scope={
+                "level": "analysis",
+                "project_id": "project-1",
+                "analysis_id": "analysis-1",
+                "hermeneutic_context_id": "context-1",
+            },
+            summary="Review only scenes containing the confirmed subject.",
+            evidence_refs=["occurrence:1"],
+            expected_cost={"relative": "low"},
+            quality_implications=["keeps the full source available for analyst review"],
+        )
+
+        self.assertEqual(suggestion["kind"], "assistant_suggestion")
+        self.assertFalse(suggestion["executes_automatically"])
+        self.assertFalse(suggestion["canonical_authority"])
+        self.assertFalse(suggestion["learning_eligible"])
 
     def test_report_renderer_keeps_evidence_references_visible(self):
         report = starters.render_report_markdown(
@@ -190,7 +226,7 @@ class AiAgentFeatureStartersContractTest(unittest.TestCase):
         self.assertEqual(starters.route_audio_command("nudge back")["payload"]["seconds"], -1.0)
         self.assertEqual(starters.route_audio_command("unknown phrase")["review_state"], "needs_review")
 
-    def test_learning_feedback_event_is_append_only_and_pattern_eligible(self):
+    def test_learning_feedback_event_is_append_only_but_not_itself_training_material(self):
         event = starters.build_learning_feedback_event(
             analysis_id="analysis-1",
             evidence_id="object:22",
@@ -201,7 +237,8 @@ class AiAgentFeatureStartersContractTest(unittest.TestCase):
         self.assertEqual(event["schema"], "vaa1.learning_feedback_event.v1")
         self.assertTrue(event["governance"]["append_only"])
         self.assertTrue(event["governance"]["does_not_mutate_raw_detection"])
-        self.assertTrue(event["governance"]["eligible_for_pattern_accumulation"])
+        self.assertFalse(event["governance"]["eligible_for_pattern_accumulation"])
+        self.assertTrue(event["governance"]["learning_projection_required"])
 
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "feedback.jsonl"

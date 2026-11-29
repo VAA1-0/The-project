@@ -171,7 +171,7 @@ type OverlayBox = {
 
 type GovernedBBoxFocus = {
   videoId: string;
-  source: "VideoPanel" | "DataMaturation";
+  source: "VideoPanel" | "DataMaturation" | "BehavioralForensics" | "ForensicEvidenceBoard";
   evidenceId?: string;
   timestamp: number;
   timeRange?: { start: number | null; end: number | null };
@@ -180,6 +180,41 @@ type GovernedBBoxFocus = {
   clockId: typeof CANONICAL_SOURCE_CLOCK_ID;
   timingStatus: SourceClockTimingStatus;
 };
+
+type BehavioralForensicFocus = {
+  videoId: string;
+  record: {
+    record_id: string;
+    family: string;
+    label: string;
+    source_interval: { start: number; end: number };
+    bbox?: { x: number; y: number; w: number; h: number };
+    keypoints?: Array<{ name: string; x: number; y: number; confidence?: number; occluded?: boolean; velocity_x?: number; velocity_y?: number; movement?: number }>;
+    origin?: { x: number; y: number };
+    direction?: { x: number; y: number };
+    cone_degrees?: number;
+    target?: { label?: string; intersection_state?: string };
+    spatially_renderable?: boolean;
+  };
+};
+
+type BehavioralForensicProfile = {
+  availability: Record<string, string>;
+  families: Record<string, BehavioralForensicFocus["record"][]>;
+  timeline: BehavioralForensicFocus["record"][];
+};
+
+const HUMAN_POSE_BONES = [
+  ["left_ear", "left_eye"], ["left_eye", "nose"], ["nose", "right_eye"], ["right_eye", "right_ear"],
+  ["left_shoulder", "right_shoulder"], ["left_shoulder", "left_elbow"], ["left_elbow", "left_wrist"],
+  ["right_shoulder", "right_elbow"], ["right_elbow", "right_wrist"], ["left_shoulder", "left_hip"],
+  ["right_shoulder", "right_hip"], ["left_hip", "right_hip"], ["left_hip", "left_knee"],
+  ["left_knee", "left_ankle"], ["right_hip", "right_knee"], ["right_knee", "right_ankle"],
+] as const;
+
+function normalizedPosePointName(name: string) {
+  return name.trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
 
 type RestoreEvidenceToAnalysisRequest = {
   videoId?: string;
@@ -2093,6 +2128,13 @@ export default function VideoPanel() {
     useState<FocusedTranscriptEvidence | null>(null);
   const [pendingGovernedBBoxFocus, setPendingGovernedBBoxFocus] =
     useState<GovernedBBoxFocus | null>(null);
+  const [behavioralForensicFocus, setBehavioralForensicFocus] =
+    useState<BehavioralForensicFocus | null>(null);
+  const [behavioralForensicProfile, setBehavioralForensicProfile] =
+    useState<BehavioralForensicProfile | null>(() => {
+      const retained = eventBus.getLast<{ videoId: string; profile: BehavioralForensicProfile }>("behavioralForensicProfileChanged");
+      return retained?.videoId === videoId ? retained.profile : null;
+    });
   const [activeOverlayEditorKey, setActiveOverlayEditorKey] = useState<string | null>(null);
   const [selectedOverlaySnapshot, setSelectedOverlaySnapshot] =
     useState<OverlayBox | null>(null);
@@ -2749,6 +2791,17 @@ export default function VideoPanel() {
       eventBus.off("analysisCorrectionsChanged", correctionHandler);
       eventBus.off("sourceMediaMetadataChanged", sourceMetadataHandler);
     };
+  }, [videoId]);
+
+  useEffect(() => {
+    const handler = (payload: { videoId: string; profile: BehavioralForensicProfile }) => {
+      if (!payload?.profile || (payload.videoId && videoId && payload.videoId !== videoId)) return;
+      setBehavioralForensicProfile(payload.profile);
+    };
+    const retained = eventBus.getLast<{ videoId: string; profile: BehavioralForensicProfile }>("behavioralForensicProfileChanged");
+    if (retained?.videoId === videoId) setBehavioralForensicProfile(retained.profile);
+    eventBus.on("behavioralForensicProfileChanged", handler);
+    return () => eventBus.off("behavioralForensicProfileChanged", handler);
   }, [videoId]);
 
   useEffect(() => {
@@ -6054,6 +6107,16 @@ export default function VideoPanel() {
   }, [videoId]);
 
   useEffect(() => {
+    const handler = (focus: BehavioralForensicFocus) => {
+      if (!focus?.record || (focus.videoId && videoId && focus.videoId !== videoId)) return;
+      setBehavioralForensicFocus(focus);
+      publishSourceTime(videoId || focus.videoId, focus.record.source_interval.start);
+    };
+    eventBus.on<BehavioralForensicFocus>("behavioralForensicFocus", handler);
+    return () => eventBus.off<BehavioralForensicFocus>("behavioralForensicFocus", handler);
+  }, [videoId]);
+
+  useEffect(() => {
     if (!pendingGovernedBBoxFocus || overlayBoxes.length === 0) return;
     const evidenceId = pendingGovernedBBoxFocus.evidenceId || "";
     const focusBox = pendingGovernedBBoxFocus.bbox as DraftBox | null | undefined;
@@ -8569,6 +8632,68 @@ export default function VideoPanel() {
                   {mediaFrameFullscreen ? "Exit" : "Full"}
                 </button>
 
+                {renderedVideoRect && behavioralForensicFocus && currentTime >= behavioralForensicFocus.record.source_interval.start - 0.15 && currentTime <= behavioralForensicFocus.record.source_interval.end + 0.15 && (
+                  <div
+                    data-behavioral-forensic-overlay="true"
+                    className="pointer-events-none absolute z-30"
+                    style={{ left: renderedVideoRect.x, top: renderedVideoRect.y, width: renderedVideoRect.width, height: renderedVideoRect.height }}
+                  >
+                    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="h-full w-full overflow-visible">
+                      <defs>
+                        <marker id="behavioral-motion-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+                          <path d="M0,0 L8,4 L0,8 Z" fill="#fbbf24" />
+                        </marker>
+                      </defs>
+                      {behavioralForensicFocus.record.bbox && (
+                        <rect
+                          x={behavioralForensicFocus.record.bbox.x * 1000}
+                          y={behavioralForensicFocus.record.bbox.y * 1000}
+                          width={behavioralForensicFocus.record.bbox.w * 1000}
+                          height={behavioralForensicFocus.record.bbox.h * 1000}
+                          fill="rgba(34,211,238,.06)" stroke="#22d3ee" strokeWidth="3"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      )}
+                      {(() => {
+                        const visiblePoints = (behavioralForensicFocus.record.keypoints || []).filter(point => point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 && !point.occluded && (point.confidence ?? 1) >= 0.2);
+                        const byName = new Map(visiblePoints.map(point => [normalizedPosePointName(point.name), point]));
+                        return HUMAN_POSE_BONES.map(([fromName, toName]) => {
+                          const from = byName.get(fromName);
+                          const to = byName.get(toName);
+                          if (!from || !to) return null;
+                          return <line key={`${fromName}:${toName}`} x1={from.x * 1000} y1={from.y * 1000} x2={to.x * 1000} y2={to.y * 1000} stroke="#22d3ee" strokeWidth="5" strokeLinecap="round" opacity={Math.max(0.3, Math.min(from.confidence ?? 1, to.confidence ?? 1))} vectorEffect="non-scaling-stroke" />;
+                        });
+                      })()}
+                      {(behavioralForensicFocus.record.keypoints || []).filter(point => point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1).map(point => (
+                        <g key={`${behavioralForensicFocus.record.record_id}:${point.name}`} opacity={point.occluded ? 0.35 : Math.max(0.35, point.confidence ?? 1)}>
+                          <circle cx={point.x * 1000} cy={point.y * 1000} r="8" fill="#22d3ee" stroke="#ecfeff" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                          <text x={point.x * 1000 + 12} y={point.y * 1000 - 10} fill="#cffafe" fontSize="18">{point.name}</text>
+                          {Number.isFinite(point.velocity_x) && Number.isFinite(point.velocity_y) && Math.hypot(point.velocity_x || 0, point.velocity_y || 0) > 0.002 && (
+                            <line x1={point.x * 1000} y1={point.y * 1000} x2={(point.x + Math.max(-0.18, Math.min(0.18, (point.velocity_x || 0) * 0.35))) * 1000} y2={(point.y + Math.max(-0.18, Math.min(0.18, (point.velocity_y || 0) * 0.35))) * 1000} stroke="#fbbf24" strokeWidth="3" markerEnd="url(#behavioral-motion-arrow)" vectorEffect="non-scaling-stroke" />
+                          )}
+                        </g>
+                      ))}
+                      {behavioralForensicFocus.record.origin && behavioralForensicFocus.record.direction && behavioralForensicFocus.record.origin.x >= 0 && behavioralForensicFocus.record.origin.x <= 1 && behavioralForensicFocus.record.origin.y >= 0 && behavioralForensicFocus.record.origin.y <= 1 && (
+                        <g>
+                          <line
+                            x1={behavioralForensicFocus.record.origin.x * 1000}
+                            y1={behavioralForensicFocus.record.origin.y * 1000}
+                            x2={Math.max(0, Math.min(1000, (behavioralForensicFocus.record.origin.x + behavioralForensicFocus.record.direction.x * 0.35) * 1000))}
+                            y2={Math.max(0, Math.min(1000, (behavioralForensicFocus.record.origin.y + behavioralForensicFocus.record.direction.y * 0.35) * 1000))}
+                            stroke="#fbbf24" strokeWidth="3" strokeDasharray="10 7" vectorEffect="non-scaling-stroke"
+                          />
+                          <circle cx={behavioralForensicFocus.record.origin.x * 1000} cy={behavioralForensicFocus.record.origin.y * 1000} r="9" fill="#fbbf24" stroke="#fffbeb" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                        </g>
+                      )}
+                    </svg>
+                    <div className="absolute left-2 top-2 rounded border border-cyan-300/60 bg-black/80 px-2 py-1 text-[10px] text-cyan-100">
+                      <span className="font-semibold">{behavioralForensicFocus.record.label}</span>
+                      <span className="ml-2 text-slate-400">{behavioralForensicFocus.record.family.replaceAll("_", " ")} · measured candidate</span>
+                    </div>
+                    <button type="button" onClick={() => setBehavioralForensicFocus(null)} className="pointer-events-auto absolute right-2 top-2 rounded border border-white/20 bg-black/80 px-2 py-1 text-[10px] text-slate-200">Close overlay</button>
+                  </div>
+                )}
+
                 {renderedVideoRect && overlayBoxes.length > 0 && (
                   <div
                     className="pointer-events-none absolute z-20"
@@ -10335,6 +10460,43 @@ export default function VideoPanel() {
                     {toggle.label}
                   </button>
                 ))}
+                {[
+                  { family: "human_pose", label: "Pose" },
+                  { family: "body_movement", label: "Movement" },
+                  { family: "line_of_sight", label: "Sight" },
+                  { family: "lip_activity", label: "Lips" },
+                ].map(({ family, label }) => {
+                  const records = (behavioralForensicProfile?.families?.[family] || []).filter(record => record.spatially_renderable !== false);
+                  const active = behavioralForensicFocus?.record.family === family;
+                  return (
+                    <button
+                      key={family}
+                      type="button"
+                      disabled={records.length === 0}
+                      aria-pressed={active}
+                      title={records.length ? `Show the nearest source-linked ${label.toLowerCase()} measurement` : `${label} has not been measured for this analysis`}
+                      className={`rounded border px-2 py-1 text-[10px] transition ${
+                        active
+                          ? "border-cyan-400/70 bg-cyan-400/15 text-cyan-100"
+                          : records.length
+                            ? "border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-100"
+                            : "cursor-not-allowed border-slate-900 text-slate-600"
+                      }`}
+                      onClick={() => {
+                        if (active) { setBehavioralForensicFocus(null); return; }
+                        const nearest = records.reduce((best, row) => {
+                          const distance = Math.abs(row.source_interval.start - currentTime);
+                          const bestDistance = Math.abs(best.source_interval.start - currentTime);
+                          return distance < bestDistance ? row : best;
+                        });
+                        setBehavioralForensicFocus({ videoId, record: nearest });
+                        publishSourceTime(videoId, nearest.source_interval.start);
+                      }}
+                    >
+                      {label} {records.length}
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
                   className={`rounded border px-2 py-1 text-[10px] transition ${

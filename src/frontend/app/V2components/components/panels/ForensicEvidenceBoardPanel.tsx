@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { API_CONFIG } from "@/lib/config";
+import { activeProjectScopeId } from "@/lib/active-project-scope";
 import { eventBus } from "@/lib/golden-layout-lib/eventBus";
 import { publishSourceTime, subscribeSourceTime } from "@/lib/source-clock-events";
 
@@ -22,10 +23,35 @@ type CommunicationUtterance = { utterance_id: string; start: number; end: number
 type ArgumentGraph = { schema: string; nodes: Array<{ node_id: string; text: string; speaker_id: string; presenter?: CommunicationPresenter; temporal_scope: { start: number; end: number }; speech_act: string; argument_role: string; epistemic_status: string; truth_status: string; review_state: string; method?: string }>; edges: Array<{ edge_id: string; source_node_id: string; target_node_id: string; relation: string; epistemic_status: string; independence: string; review_state: string }>; qualification: string };
 type CommunicationProfile = { schema: string; ontology: { pack_id: string; version: string; source_crosswalk: string }; families: MediaProfileFamily[]; records_by_family: Record<string, CommunicationRecord[]>; utterances: CommunicationUtterance[]; argument_graph: ArgumentGraph; maturity_precedence?: { text: string[]; presenter: string[]; rule: string }; summary: { families: number; fields: number; available_fields: number; utterances: number; argument_nodes: number; argument_edges: number }; qualification: string };
 type CommunicationLens = { status: string; board_revision: number; limitations: string[]; summary: { evidence: number; claims: number }; profile: { communication: CommunicationProfile } };
+type BehavioralPoint = { name: string; x: number; y: number; confidence?: number; occluded?: boolean; velocity_x?: number; velocity_y?: number; movement?: number };
+type BehavioralRecord = { record_id: string; family: string; label: string; source_interval: { start: number; end: number }; bbox?: { x: number; y: number; w: number; h: number }; keypoints?: BehavioralPoint[]; origin?: { x: number; y: number }; direction?: { x: number; y: number }; cone_degrees?: number; target?: { kind?: string; ref?: string; label?: string; intersection_state?: string }; subject_ref?: string; confidence?: number; authority: string; maturity: string; traceback_refs: string[]; qualification?: string; spatially_renderable?: boolean };
+type BehavioralProfile = { schema: string; status: string; summary: { available_fields: number; measurement_count: number; source_timed: number; spatially_anchored: number; candidate_only: number; mature_confirmed?: number }; availability: Record<string, string>; families: Record<string, BehavioralRecord[]>; timeline: BehavioralRecord[]; governance: Record<string, unknown>; limitations: string[] };
+type BehavioralLens = { status: string; board_revision: number; limitations: string[]; profile: { behavioral: BehavioralProfile } };
+
+function formatSourceClock(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "0:00";
+  const minutes = Math.floor(value / 60);
+  const seconds = Math.floor(value % 60);
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 type CandidateFilter = "all" | "coordinates" | "eligible" | "admitted" | "audio" | "visual";
 type EvidenceScope = "all" | "characters" | "objects" | "audio";
 const VISUAL_MODALITIES = new Set(["video", "image", "object", "pose", "gesture", "face", "scene", "graphics", "narrative_agent"]);
 const CANDIDATE_PAGE_SIZE = 30;
+const FORENSIC_REQUEST_TIMEOUT_MS = 60_000;
+
+async function forensicFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort("Datascene request timed out"), FORENSIC_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The Datascene analysis service did not respond within 60 seconds.");
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
 
 function PanelDropdown({ title, meta, children, initiallyOpen = false }: { title: string; meta?: string | number; children: ReactNode; initiallyOpen?: boolean }) {
   const [expanded, setExpanded] = useState(initiallyOpen);
@@ -119,14 +145,18 @@ function CommunicationProfileView({ profile, knownCharacters, onSeek, onSavePres
 
 export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projectId: suppliedProjectId, workspaceId: suppliedWorkspaceId }: { analysisId?: string; videoId?: string; projectId?: string; workspaceId?: string }) {
   const query = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-  const projectId = suppliedProjectId || query?.get("activeProject") || "";
+  const projectId = suppliedProjectId || query?.get("activeProject") || activeProjectScopeId() || "";
   const workspaceId = suppliedWorkspaceId || query?.get("workspace") || "default";
-  const [activeAnalysisId, setActiveAnalysisId] = useState(analysisId || videoId || "");
+  const [activeAnalysisId, setActiveAnalysisId] = useState(
+    analysisId || videoId || eventBus.getLast<string>("videoIdChanged") || eventBus.getLast<string>("activeAnalysisContext") || "",
+  );
   const [board, setBoard] = useState<Board | null>(null);
   const [mediaLens, setMediaLens] = useState<MediaLens | null>(null);
   const [mediaLensState, setMediaLensState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [communicationLens, setCommunicationLens] = useState<CommunicationLens | null>(null);
   const [communicationLensState, setCommunicationLensState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [behavioralLens, setBehavioralLens] = useState<BehavioralLens | null>(null);
+  const [behavioralLensState, setBehavioralLensState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [summary, setSummary] = useState({ total: 0, eligible: 0, admitted: 0, missing_visual_coordinates: 0 });
   const [selectedEvidence, setSelectedEvidence] = useState<string[]>([]);
@@ -144,7 +174,12 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
   const [selectedCandidateId, setSelectedCandidateId] = useState("");
   const [evidenceScope, setEvidenceScope] = useState<EvidenceScope>("characters");
 
-  useEffect(() => { const handler = (id: string) => setActiveAnalysisId(id); eventBus.on("videoIdChanged", handler); return () => eventBus.off("videoIdChanged", handler); }, []);
+  useEffect(() => {
+    const handler = (id: string) => { if (id) setActiveAnalysisId(id); };
+    eventBus.on("videoIdChanged", handler);
+    eventBus.on("activeAnalysisContext", handler);
+    return () => { eventBus.off("videoIdChanged", handler); eventBus.off("activeAnalysisContext", handler); };
+  }, []);
   useEffect(() => {
     if (!activeAnalysisId) return;
     return subscribeSourceTime(activeAnalysisId, time => setActiveSourceTime(time));
@@ -155,7 +190,7 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     const establish = async () => {
       setHydrationState("loading");
       try {
-        const response = await fetch(`${API_CONFIG.BASE_URL}/api/auth/local/runtime-session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, workspace_id: workspaceId }) });
+        const response = await forensicFetch(`${API_CONFIG.BASE_URL}/api/auth/local/runtime-session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, workspace_id: workspaceId }) });
         const body = await response.json();
         if (!response.ok || !body.session_token) throw new Error(body.detail || "The local program session could not be established.");
         if (active) { sessionStorage.setItem("datascene.session", body.session_token); setSessionToken(body.session_token); }
@@ -165,21 +200,34 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     return () => { active = false; };
   }, [projectId, sessionToken, workspaceId]);
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
-    const response = await fetch(`${API_CONFIG.BASE_URL}${path}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}`, ...(init.headers || {}) } });
-    const body = await response.json(); if (!response.ok) { const error = new Error(body.detail || "Request failed") as Error & { status?: number }; error.status = response.status; throw error; } return body;
+    const response = await forensicFetch(`${API_CONFIG.BASE_URL}${path}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}`, ...(init.headers || {}) } });
+    const body = await response.json().catch(() => ({})); if (!response.ok) { const error = new Error(body.detail || `Request failed (${response.status})`) as Error & { status?: number }; error.status = response.status; throw error; } return body;
   }, [sessionToken]);
   const load = useCallback(async () => {
     if (!activeAnalysisId || !projectId || !sessionToken) return;
     setHydrationState("loading");
     const scope = `project_id=${encodeURIComponent(projectId)}&workspace_id=${encodeURIComponent(workspaceId)}`;
-    try { const [boardValue, candidateValue] = await Promise.all([request(`/api/forensic-board/${activeAnalysisId}?${scope}`), request(`/api/forensic-board/${activeAnalysisId}/master-schema-candidates?${scope}`)]); setBoard(boardValue); setCandidates(candidateValue.candidates || []); setSummary(candidateValue.summary); setMessage(""); setHydrationState("ready"); }
-    catch (error) { if ((error as Error & { status?: number }).status === 401) { sessionStorage.removeItem("datascene.session"); setSessionToken(""); setMessage("Refreshing the local program session…"); setHydrationState("loading"); return; } setMessage(String(error)); setHydrationState("error"); }
     setMediaLensState("loading");
-    try { const mediaLensValue = await request(`/api/forensic-board/${activeAnalysisId}/lenses/media?${scope}`); setMediaLens(mediaLensValue); setMediaLensState("ready"); }
-    catch { setMediaLens(null); setMediaLensState("unavailable"); }
     setCommunicationLensState("loading");
-    try { const value = await request(`/api/forensic-board/${activeAnalysisId}/lenses/communication?${scope}`); setCommunicationLens(value); setCommunicationLensState("ready"); }
-    catch { setCommunicationLens(null); setCommunicationLensState("unavailable"); }
+    setBehavioralLensState("loading");
+    try { const [boardValue, candidateValue] = await Promise.all([request(`/api/forensic-board/${activeAnalysisId}?${scope}`), request(`/api/forensic-board/${activeAnalysisId}/master-schema-candidates?${scope}`)]); setBoard(boardValue); setCandidates(candidateValue.candidates || []); setSummary(candidateValue.summary); setMessage(""); setHydrationState("ready"); }
+    catch (error) {
+      setMediaLensState("unavailable"); setCommunicationLensState("unavailable"); setBehavioralLensState("unavailable");
+      if ((error as Error & { status?: number }).status === 401) { sessionStorage.removeItem("datascene.session"); setSessionToken(""); setMessage("Refreshing the local program session…"); setHydrationState("loading"); return; }
+      setMessage(String(error)); setHydrationState("error"); return;
+    }
+    // These lens hydrations persist governed projection receipts into the same
+    // analysis record. Run them in authority order to avoid competing writes:
+    // mature behavioral data first, communication second, optional media last.
+    await request(`/api/forensic-board/${activeAnalysisId}/lenses/behavioral?${scope}`)
+      .then(value => { setBehavioralLens(value); eventBus.emit("behavioralForensicProfileChanged", { videoId: activeAnalysisId, profile: value.profile.behavioral }); setBehavioralLensState("ready"); })
+      .catch(() => { setBehavioralLens(null); setBehavioralLensState("unavailable"); });
+    await request(`/api/forensic-board/${activeAnalysisId}/lenses/communication?${scope}`)
+      .then(value => { setCommunicationLens(value); setCommunicationLensState("ready"); })
+      .catch(() => { setCommunicationLens(null); setCommunicationLensState("unavailable"); });
+    await request(`/api/forensic-board/${activeAnalysisId}/lenses/media?${scope}`)
+      .then(value => { setMediaLens(value); setMediaLensState("ready"); })
+      .catch(() => { setMediaLens(null); setMediaLensState("unavailable"); });
   }, [activeAnalysisId, projectId, workspaceId, sessionToken, request]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
 
@@ -232,6 +280,22 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     }
     setSelectedCandidateId(row.id);
     showSource(row);
+  };
+  const focusBehavioralSource = (row: BehavioralRecord) => {
+    publishSourceTime(activeAnalysisId, row.source_interval.start);
+    eventBus.emit("openPanelRequest", { panelType: "VideoPanel", panelProps: { videoId: activeAnalysisId } });
+    if (row.spatially_renderable !== false) eventBus.emit("behavioralForensicFocus", { videoId: activeAnalysisId, record: row });
+    if (row.bbox) eventBus.emit("governedBBoxFocusChanged", {
+      videoId: activeAnalysisId,
+      source: "BehavioralForensics",
+      evidenceId: row.record_id,
+      timestamp: row.source_interval.start,
+      timeRange: row.source_interval,
+      bbox: row.bbox,
+      label: row.label,
+      clockId: "source_media.clock",
+      timingStatus: "source_measured",
+    });
   };
   const recoverCoordinates = (row: Candidate) => { const sourceTime = Number(row.temporal_scope?.start_seconds ?? row.temporal_scope?.start); if (Number.isFinite(sourceTime)) publishSourceTime(activeAnalysisId, sourceTime); setCoordinateRecoveryId(row.id); eventBus.emit("openPanelRequest", { panelType: "VideoPanel", panelProps: { videoId: activeAnalysisId } }); window.setTimeout(() => eventBus.emit("forensicRoiToolOpen", { videoId: activeAnalysisId, intent: row.modality === "face" ? "expression" : "object", ...(Number.isFinite(sourceTime) ? { time: sourceTime } : {}) }), 0); setMessage("Draw the source region in Video. Releasing the pointer saves it immediately to the board."); };
   const filteredCandidates = useMemo(() => {
@@ -343,11 +407,14 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     }
   };
   const timelineView = <PanelDropdown title="Source timeline" meta={`${timelineRows.length} occurrences`}><div data-forensic-source-timeline="true"><div className="grid gap-2 p-3 md:grid-cols-2"><label className="text-slate-400">Evidence scope<select value={evidenceScope} onChange={event => setEvidenceScope(event.target.value as EvidenceScope)} className="mt-1 w-full rounded border border-white/10 bg-[#17191c] p-2 text-slate-100"><option value="characters">Character occurrences</option><option value="objects">Objects and props</option><option value="audio">Audio evidence</option><option value="all">All forensic evidence</option></select></label><div className="self-end text-slate-400">Every governed occurrence remains a distinct source-linked Forensic artefact.</div></div><div className="relative min-h-28 overflow-x-auto p-4"><div className="relative h-20 min-w-[900px] rounded bg-white/[.03]"><div className="absolute inset-y-0 w-px bg-amber-300" style={{ left: `${Math.min(100, Math.max(0, activeSourceTime / timelineDuration * 100))}%` }} />{timelineRows.map((row, index) => { const start = Number(row.temporal_scope?.start_seconds ?? row.temporal_scope?.start ?? 0); return <button key={row.id} title={`${row.label || "Forensic occurrence"} · ${sourceTimeText(row)}`} onClick={() => focusSource(row)} className={`absolute h-3 min-w-2 rounded border ${selectedCandidateId === row.id ? "border-white bg-cyan-300" : "border-cyan-300/60 bg-cyan-500/40"}`} style={{ left: `${start / timelineDuration * 100}%`, top: `${8 + (index % 5) * 13}px`, width: "8px" }} aria-label={`Open ${row.label || "Forensic occurrence"} at ${sourceTimeText(row)}`} />; })}</div><div className="mt-2 flex justify-between font-mono text-[10px] text-slate-500"><span>0:00</span><span>{Math.floor(timelineDuration / 60)}:{String(Math.round(timelineDuration % 60)).padStart(2, "0")}</span></div></div>{timelineRows.length === 0 && <div className="border-t border-white/10 p-4 text-slate-500">No source-timed evidence is available for this scope.</div>}</div></PanelDropdown>;
+  const behavioralProfile = behavioralLens?.profile.behavioral;
+  const behavioralLensSection = <PanelDropdown title="Behavioral lens" meta={behavioralLensState === "ready" ? behavioralLens?.status : behavioralLensState}><section data-forensic-behavioral-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Behavioral Forensics</div><h3 className="mt-1 font-semibold">Behavioral Profile</h3><p className="mt-1 text-slate-400">Source-timed movement, pose, line-of-sight, gesture and interaction measurements. Geometry never establishes intention or meaning.</p></div><span className="text-slate-400">{behavioralLensState === "ready" ? behavioralLens?.status : behavioralLensState}</span></div>{behavioralProfile && <div data-forensic-behavioral-profile="true" className="p-3"><div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">{Object.entries(behavioralProfile.availability).map(([family, state]) => <div key={family} className="rounded border border-white/10 bg-black/20 p-2"><div className="text-slate-300">{family.replaceAll("_", " ")}</div><div className={state === "measured" ? "mt-1 text-emerald-300" : "mt-1 text-amber-300"}>{state.replaceAll("_", " ")}</div></div>)}</div><div className="mb-2 text-slate-500">{behavioralProfile.summary.measurement_count} source-linked records · {behavioralProfile.summary.mature_confirmed || 0} mature confirmations first · {behavioralProfile.summary.spatially_anchored} spatial anchors</div><div className="max-h-[460px] overflow-auto rounded border border-white/10"><div className="sticky top-0 grid grid-cols-[90px_140px_160px_1fr_110px] gap-2 bg-[#17191c] p-2 text-[10px] uppercase tracking-wide text-slate-500"><span>Source</span><span>Family</span><span>Subject</span><span>Measurement</span><span>Action</span></div>{behavioralProfile.timeline.map(row => <div key={row.record_id} className={`grid grid-cols-[90px_140px_160px_1fr_110px] items-start gap-2 border-t p-2 ${row.maturity === "mature_confirmed" ? "border-emerald-400/20 bg-emerald-950/10" : "border-white/5"}`}><button className="text-left font-mono text-cyan-200 hover:underline" onClick={() => focusBehavioralSource(row)}>{formatSourceClock(row.source_interval.start)}</button><span className="text-violet-200">{row.family.replaceAll("_", " ")}</span><span>{row.subject_ref || "unresolved subject"}</span><span><span className="block text-slate-200">{row.label}</span><span className="text-[10px] text-slate-500">{row.authority.replaceAll("_", " ")} · {row.maturity.replaceAll("_", " ")}{row.target?.label ? ` · target candidate: ${row.target.label}` : ""}</span>{row.qualification && <span className="mt-1 block text-[10px] text-amber-200">{row.qualification}</span>}</span><button className="rounded border border-cyan-400/30 px-2 py-1 text-cyan-100" onClick={() => focusBehavioralSource(row)}>{row.spatially_renderable === false ? "Go to source" : "Show in Video"}</button></div>)}{behavioralProfile.timeline.length === 0 && <div className="p-4 text-slate-500">No Behavioral measurements are available. Unsupported families abstain; they are not reported as absent behavior.</div>}</div><details className="mt-3 rounded border border-white/10"><summary className="cursor-pointer p-2 text-slate-300">Scientific limitations and governance</summary><ul className="list-disc border-t border-white/10 p-3 pl-7 text-slate-400">{behavioralProfile.limitations.map(item => <li key={item}>{item}</li>)}</ul></details></div>}{behavioralLensState === "unavailable" && <div className="p-4 text-slate-400">The Behavioral Profile is unavailable in the running service. Existing forensic evidence remains unchanged.</div>}</section></PanelDropdown>;
   const mediaLensSection = <PanelDropdown title="Media lens" meta={mediaLensState === "ready" ? mediaLens?.status : mediaLensState}><section data-forensic-media-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Media Forensics</div><h3 className="mt-1 font-semibold">Media Profile</h3><p className="mt-1 text-slate-400">The source as a technically constructed and aesthetically organized media object.</p></div><span className="text-slate-400">{mediaLensState === "ready" ? mediaLens?.status : mediaLensState}</span></div>{mediaLens && <MediaProfileView profile={mediaLens.profile.media} boardRevision={mediaLens.board_revision} boardEvidence={mediaLens.summary.evidence} claims={mediaLens.summary.claims} limitations={mediaLens.limitations} onSeek={seconds => publishSourceTime(activeAnalysisId, seconds)} onAdmit={admitMediaObservation} />}{mediaLensState === "unavailable" && <div className="p-4 text-slate-400">The Media Profile is unavailable in the running analysis service. Existing Board evidence remains unchanged.</div>}</section></PanelDropdown>;
   const communicationLensSection = <PanelDropdown title="Communications lens" meta={communicationLensState === "ready" ? communicationLens?.status : communicationLensState}><section data-forensic-communication-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Communicational Forensics</div><h3 className="mt-1 font-semibold">Communicational Profile</h3><p className="mt-1 text-slate-400">Arguments, pragmatic functions, discourse, SFL, narrative and multimodal communication.</p></div><span className="text-slate-400">{communicationLensState === "ready" ? communicationLens?.status : communicationLensState}</span></div>{communicationLens && <CommunicationProfileView profile={communicationLens.profile.communication} knownCharacters={knownCharacters} onSeek={seconds => publishSourceTime(activeAnalysisId, seconds)} onSavePresenter={saveCommunicationPresenter} onSaveAttributes={saveCommunicationAttributes} />}{communicationLensState === "unavailable" && <div className="p-4 text-slate-400">The Communicational Profile is unavailable. Existing Board evidence remains unchanged.</div>}</section></PanelDropdown>;
 
   return <div data-vaa1-forensic-evidence-board="true" className="h-full overflow-auto bg-[#101113] p-4 text-xs text-slate-200">
     {timelineView}
+    {behavioralLensSection}
     {mediaLensSection}
     {communicationLensSection}
     <PanelDropdown title="Evidence Board overview" meta={hydrationState === "ready" ? "hydrated" : hydrationState === "error" ? "load failed" : "loading"}>

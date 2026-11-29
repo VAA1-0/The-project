@@ -1,7 +1,9 @@
 """Conservative source-timed movement measurements from governed track geometry.
 
 This producer measures displacement and scale change.  It deliberately does not
-infer gestures, intention, emotion, or identity.
+infer gestures, intention, emotion, or identity.  Both analyst-governed identity
+tracks and detector-produced entity trajectories are accepted; a detector label
+never becomes a Narrative Agent identity.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from typing import Any, Mapping
 
 SCHEMA = "vaa1.body_movement_detections.v1"
 PROVIDER = "governed_identity_track_geometry_derivative"
-PROVIDER_VERSION = "1.0.0"
+PROVIDER_VERSION = "1.1.0"
 
 
 def _number(value: Any) -> float | None:
@@ -44,18 +46,59 @@ def _movement_type(speed: float, scale_rate: float) -> str:
     return "translational_body_motion"
 
 
-def build_body_movement_detections(status: Mapping[str, Any]) -> dict[str, Any]:
+def _tracked_point(item: Mapping[str, Any], width: float, height: float) -> dict[str, float] | None:
+    time = _number(item.get("timestamp", item.get("time", item.get("start_timestamp"))))
+    x1, y1 = _number(item.get("bbox_x1")), _number(item.get("bbox_y1"))
+    x2, y2 = _number(item.get("bbox_x2")), _number(item.get("bbox_y2"))
+    if None in {time, x1, y1, x2, y2} or width <= 0 or height <= 0 or x2 <= x1 or y2 <= y1:
+        return None
+    return {"time": time, "x": x1 / width, "y": y1 / height, "w": (x2 - x1) / width, "h": (y2 - y1) / height}
+
+
+def _trajectory_rows(status: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect trajectories without collapsing detector classes into identities."""
+    result: list[dict[str, Any]] = []
     corrections = status.get("annotation_corrections") if isinstance(status.get("annotation_corrections"), dict) else {}
-    rows = []
     for annotation in corrections.get("manual_visual_annotations") or []:
-        if not isinstance(annotation, dict):
+        if not isinstance(annotation, dict) or not isinstance(annotation.get("geometry_keyframes"), list):
             continue
-        # Movement is only attached to an explicitly governed identity track.
-        # A generic detector label (for example ``person``) is not sufficient.
         label = str(annotation.get("identity_affirmation") or annotation.get("narrative_agent_affirmation") or "").strip()
-        if not label or not isinstance(annotation.get("geometry_keyframes"), list):
+        if not label:
             continue
-        points = sorted(filter(None, (_point(item) for item in annotation["geometry_keyframes"] if isinstance(item, dict))), key=lambda item: item["time"])
+        result.append({"source_id": annotation.get("id"), "label": label, "entity_kind": "person", "identity_authority": "analyst_governed_identity", "points": [point for item in annotation["geometry_keyframes"] if isinstance(item, dict) and (point := _point(item))]})
+
+    visual = ((status.get("results") or {}).get("visual_analysis") or {}) if isinstance(status.get("results"), dict) else {}
+    tracked = visual.get("tracked_objects") or status.get("tracked_objects") or []
+    if isinstance(tracked, Mapping):
+        tracked = tracked.get("tracked_objects") or tracked.get("items") or tracked.get("objects") or []
+    metadata = status.get("source_media_metadata") if isinstance(status.get("source_media_metadata"), Mapping) else {}
+    width = _number(metadata.get("width") or (metadata.get("video") or {}).get("width")) or 1280.0
+    height = _number(metadata.get("height") or (metadata.get("video") or {}).get("height")) or 720.0
+    groups: dict[tuple[str, str], list[dict[str, float]]] = {}
+    labels: dict[tuple[str, str], str] = {}
+    for item in tracked if isinstance(tracked, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        class_name = str(item.get("class_name") or item.get("label") or "object").strip().lower()
+        track_id = str(item.get("track_id") or item.get("trackId") or "").strip()
+        point = _tracked_point(item, width, height)
+        if not track_id or not point:
+            continue
+        key = (class_name, track_id)
+        groups.setdefault(key, []).append(point)
+        labels[key] = str(item.get("display_label") or f"{class_name} track {track_id}")
+    for key, points in groups.items():
+        if len(points) < 2:
+            continue
+        result.append({"source_id": f"tracked-object:{key[0]}:{key[1]}", "label": labels[key], "entity_kind": key[0], "identity_authority": "detector_class_track_only", "points": points})
+    return result
+
+
+def build_body_movement_detections(status: Mapping[str, Any]) -> dict[str, Any]:
+    rows = []
+    input_trajectories = _trajectory_rows(status)
+    for trajectory in input_trajectories:
+        points = sorted(trajectory["points"], key=lambda item: item["time"])
         if len(points) < 2:
             continue
         segments = []
@@ -78,12 +121,15 @@ def build_body_movement_detections(status: Mapping[str, Any]) -> dict[str, Any]:
         movement_type = _movement_type(mean_speed, mean_scale_rate)
         measured_start = segments[0]["start"]
         measured_end = segments[-1]["end"]
-        evidence_id = f"body-movement:{annotation.get('id')}:{measured_start:.3f}:{measured_end:.3f}"
+        evidence_id = f"entity-movement:{trajectory['source_id']}:{measured_start:.3f}:{measured_end:.3f}"
         rows.append({
             "evidence_id": evidence_id,
             "analysis_id": status.get("analysis_id"),
-            "source_annotation_id": annotation.get("id"),
-            "narrative_agent_label": label,
+            "source_annotation_id": trajectory["source_id"],
+            "narrative_agent_label": trajectory["label"] if trajectory["identity_authority"] == "analyst_governed_identity" else None,
+            "subject_ref": trajectory["label"],
+            "entity_kind": trajectory["entity_kind"],
+            "identity_authority": trajectory["identity_authority"],
             "start_seconds": measured_start,
             "end_seconds": measured_end,
             "movement_type": movement_type,
@@ -101,7 +147,7 @@ def build_body_movement_detections(status: Mapping[str, Any]) -> dict[str, Any]:
             "provider": PROVIDER,
             "provider_version": PROVIDER_VERSION,
             "limitations": ["Geometry motion does not establish gesture, intention, emotion, or speaker identity."],
-            "traceback_refs": [str(annotation.get("id") or evidence_id)],
+            "traceback_refs": [str(trajectory["source_id"] or evidence_id)],
         })
     return {
         "schema": SCHEMA,
@@ -112,5 +158,6 @@ def build_body_movement_detections(status: Mapping[str, Any]) -> dict[str, Any]:
         "measurements": rows,
         "items": rows,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "governance": {"candidate_only": True, "analyst_confirmation_overrides": True, "semantic_gesture_inference": False},
+        "input_trajectory_count": len(input_trajectories),
+        "governance": {"candidate_only": True, "analyst_confirmation_overrides": True, "semantic_gesture_inference": False, "detector_class_is_not_identity": True, "camera_motion_separation_required": True},
     }

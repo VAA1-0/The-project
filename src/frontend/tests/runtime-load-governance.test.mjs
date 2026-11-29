@@ -26,6 +26,65 @@ test("status and reusable artifacts coalesce concurrent reads", () => {
   assert.match(source, /getStatusSummary\(analysisId/);
 });
 
+test("global assistant is a chat field beside the shared source clock", () => {
+  const clock = read("app/V2components/components/SourceClockBrowser.tsx");
+  const assistant = read("app/V2components/components/GlobalAssistantField.tsx");
+  const layout = read("app/V2components/components/LayoutHost.tsx");
+  const meaningPlot = read("app/V2components/components/panels/MeaningPlotPanel.tsx");
+  assert.match(clock, /<GlobalAssistantField/);
+  assert.match(assistant, /aria-label="Assistant model"/);
+  assert.match(assistant, /placeholder="Ask Datascene…"/);
+  assert.match(assistant, /Datascene assistant conversation/);
+  assert.match(assistant, /openPanelRequest/);
+  assert.match(assistant, /data-vaa1-assistant-settings/);
+  assert.match(assistant, /updateAiToolsAssistantSettings/);
+  assert.match(assistant, /defaultAssistantSettings/);
+  assert.match(assistant, /Saved settings could not be loaded/);
+  assert.match(assistant, /reloadSettings/);
+  assert.doesNotMatch(assistant, /panelType: "ToolsPanel"/);
+  assert.match(assistant, /vaa1\.assistant\.thread/);
+  assert.match(assistant, /setBrowserStorageItem/);
+  assert.match(assistant, /Clear/);
+  assert.match(assistant, /slice\(-100\)/);
+  assert.match(assistant, /respondToAiToolsChat/);
+  assert.match(assistant, /result\.answer/);
+  assert.match(assistant, /data-vaa1-assistant-context-tray/);
+  assert.match(assistant, /assistantContextAttachment/);
+  assert.match(layout, /data-vaa1-panel-surface/);
+  assert.match(layout, /evidenceAuthority/);
+  assert.match(layout, /tracebackRecordIds/);
+  assert.match(layout, /sourceRevision/);
+  assert.match(assistant, /Open source/);
+  assert.match(assistant, /Open traceback/);
+  assert.match(assistant, /tracebackOpenRequested/);
+  assert.match(assistant, /data-vaa1-assistant-traceability/);
+  assert.match(assistant, /attachments: attachments\.map/);
+  assert.match(assistant, /getAiToolsChatRecord/);
+  assert.match(assistant, /messagesFromAnalysisRecord/);
+  assert.match(assistant, /recorded with analysis/);
+  assert.match(assistant, /Clear view/);
+  assert.match(assistant, /data-vaa1-assistant-analysis-record/);
+  assert.match(assistant, /Analysis conversation record/);
+  assert.match(assistant, /Export JSON/);
+  assert.match(assistant, /openTurnTraceback/);
+  assert.match(assistant, /data-vaa1-assistant-disclosure-preview/);
+  assert.match(assistant, /Authorize this exact context for this turn only/);
+  assert.match(assistant, /requiresDisclosureAuthorization/);
+  assert.match(assistant, /data-vaa1-assistant-review-cohorts/);
+  assert.match(assistant, /Keep second-best/);
+  assert.match(assistant, /Confirm cohort/);
+  assert.match(assistant, /decideAiToolsReviewCohort/);
+  assert.match(assistant, /Clear context/);
+  assert.match(layout, /Ask Datascene about this/);
+  assert.match(layout, /data-vaa1-evidence-id/);
+  assert.match(layout, /time-range:/);
+  assert.match(meaningPlot, /data-vaa1-meaning-network-context-ask-assistant/);
+  assert.match(meaningPlot, /`node:\$\{/);
+  assert.match(meaningPlot, /`edge:\$\{/);
+  assert.match(meaningPlot, /tracebackRecordIds: meaningNetworkTracebackRefs/);
+  assert.doesNotMatch(assistant, />AI</);
+});
+
 test("analysis opening stays on bounded metadata and releases the video shell first", () => {
   const api = read("lib/api-service.ts");
   const service = read("lib/video-service.ts");
@@ -82,7 +141,7 @@ test("saved-analysis catalogue uses bounded local recovery and self-heals", () =
   const catalogueRoute = read("app/api/local-analyses/route.ts");
   const projectPanel = read("app/V2components/components/panels/ProjectPanel.tsx");
 
-  assert.match(api, /api\/analyses\?limit=\$\{limit\}[\s\S]*?AbortSignal\.timeout\(15_000\)/);
+  assert.match(api, /api\/analyses\?\$\{backendParams\.toString\(\)\}[\s\S]*?AbortSignal\.timeout\(15_000\)/);
   assert.match(catalogueRoute, /BOUNDED_RECORD_PREFIX_BYTES = \d+ \* 1024 \* 1024/);
   assert.match(catalogueRoute, /readBoundedRecord\(recordPath\)/);
   assert.doesNotMatch(catalogueRoute, /JSON\.parse\(await fs\.readFile\(recordPath/);
@@ -229,4 +288,38 @@ test("lazy Audio selection and final support panels follow the disclosure contra
     tools,
     /AI Agent processes[\s\S]*?Analysis setup[\s\S]*?Annotation workspace[\s\S]*?Expression records[\s\S]*?Face records[\s\S]*?Forensic render[\s\S]*?Language records[\s\S]*?Mission records[\s\S]*?Morphology catalog[\s\S]*?Visual cues/,
   );
+});
+
+test("AI Tools prepares governed assistance without execution or canonical promotion", () => {
+  const tools = read("app/V2components/components/panels/ToolsPanel.tsx");
+  const api = read("lib/api-service.ts");
+
+  assert.match(tools, /Governed AI assistance/);
+  assert.match(tools, /Cost and quality workflow/);
+  assert.match(tools, /Minimum sufficient material/);
+  assert.match(tools, /Artefact and knowledge collection/);
+  assert.match(tools, /Prepare proposal/);
+  assert.match(tools, /Build review plan/);
+  assert.match(tools, /unauthorized · cannot run/);
+  assert.match(tools, /Authorize exact plan/);
+  assert.match(tools, /granted · not started/);
+  assert.match(tools, /starts no execution and grants no Master Schema write authority/);
+  assert.match(tools, /Prepare governed run/);
+  assert.match(tools, /prepared · not dispatched/);
+  assert.match(tools, /No network, API, MCP, or model call has been made/);
+  assert.match(tools, /Execution provider/);
+  assert.match(tools, /External API and MCP providers remain unavailable until explicitly configured/);
+  assert.match(tools, /not canonical, not learning-eligible, and cannot execute automatically/);
+  assert.match(api, /\/api\/ai-tools\/assistant-suggestion/);
+  assert.match(api, /\/api\/ai-tools\/assistance-plan/);
+  assert.match(api, /\/api\/ai-tools\/assistance-grant/);
+  assert.match(api, /\/api\/ai-tools\/assistance-run\/prepare/);
+  assert.match(api, /\/api\/ai-tools\/providers/);
+  assert.match(api, /\/api\/ai-tools\/settings-manifest/);
+  assert.match(api, /\/api\/ai-tools\/chat\/respond/);
+  assert.match(api, /controls: \["model_choice", "chat_field"\]/);
+  assert.match(api, /advanced_controls_location: "settings"/);
+  assert.match(api, /executes_automatically: false/);
+  assert.match(api, /canonical_authority: false/);
+  assert.match(api, /learning_eligible: false/);
 });

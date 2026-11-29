@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:datascene:behavioral-forensic-profile:1.0.0",
+  "title": "Datascene Behavioral Forensic Profile",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schema", "profile_version", "analysis_id", "status", "summary", "availability", "families", "timeline", "governance", "limitations"],
+  "properties": {
+    "schema": {"const": "datascene.behavioral_forensic_profile.v1"},
+    "profile_version": {"const": "1.0.0"},
+    "analysis_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["completed", "partial", "not_available"]},
+    "availability": {
+      "type": "object",
+      "required": ["body_movement", "human_pose", "line_of_sight", "gesture_action", "interaction", "lip_activity"],
+      "additionalProperties": {"enum": ["measured", "unsupported_or_not_measured"]}
+    },
+    "families": {"type": "object"},
+    "timeline": {"type": "array", "items": {"$ref": "#/$defs/record"}},
+    "governance": {"type": "object"},
+    "limitations": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "required": ["record_id", "family", "label", "source_interval", "authority", "maturity", "traceback_refs"],
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "family": {"enum": ["body_movement", "human_pose", "line_of_sight", "gesture_action", "interaction", "lip_activity"]},
+        "source_interval": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {"start": {"type": "number", "minimum": 0}, "end": {"type": "number", "minimum": 0}}
+        },
+        "maturity": {"type": "string"},
+        "traceback_refs": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}
