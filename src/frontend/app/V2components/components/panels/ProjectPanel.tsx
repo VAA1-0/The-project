@@ -22,6 +22,7 @@ import {
 import VideoItem from "@/components/VideoItem";
 import { readMorphologyConfiguration } from "@/lib/morphology-configuration";
 import { getBrowserStorageItem, setBrowserStorageItem } from "@/lib/browser-storage";
+import { activeProjectScopeId } from "@/lib/active-project-scope";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -54,6 +55,15 @@ export default function ProjectPanel() {
   const [queueHydrated, setQueueHydrated] = useState(false);
   const [repairingAnalysisId, setRepairingAnalysisId] = useState<string | null>(null);
   const [repairMessages, setRepairMessages] = useState<Record<string, string>>({});
+  const activeProjectId = activeProjectScopeId();
+
+  const openProjectScope = (projectId: string) => {
+    const target = new URL("/dashboard", window.location.origin);
+    target.searchParams.set("activeProject", projectId);
+    const workspaceId = new URLSearchParams(window.location.search).get("workspace");
+    if (workspaceId) target.searchParams.set("workspace", workspaceId);
+    window.location.assign(`${target.pathname}${target.search}`);
+  };
 
   // Event bus video id state
   const [videoId, setVideoId] = useState("");
@@ -877,14 +887,28 @@ export default function ProjectPanel() {
 
             {projectGroups.map(([projectId, projectVideos]) => (
               <section key={projectId} className="space-y-2">
-                <div className="sticky top-0 z-10 border-y border-[#292929] bg-[#171717]/95 px-2 py-1.5 backdrop-blur">
-                  <div className="truncate text-[10px] font-medium uppercase tracking-[0.12em] text-[#9a9a9a]">
-                    {projectLabel(projectId)}
+                <button
+                  type="button"
+                  onClick={() => openProjectScope(projectId)}
+                  aria-label={`Open project scope ${projectLabel(projectId)}`}
+                  className={`sticky top-0 z-10 w-full border-y px-2 py-1.5 text-left backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+                    activeProjectId === projectId
+                      ? "border-cyan-800/70 bg-cyan-950/30"
+                      : "border-[#292929] bg-[#171717]/95 hover:bg-[#202020]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="truncate text-[10px] font-medium uppercase tracking-[0.12em] text-[#9a9a9a]">
+                      {projectLabel(projectId)}
+                    </div>
+                    <span className="shrink-0 text-[9px] text-cyan-400/80">
+                      {activeProjectId === projectId ? "Active scope" : "Open project"}
+                    </span>
                   </div>
                   <div className="text-[9px] text-[#626262]">
                     {projectVideos.length} saved analysis{projectVideos.length === 1 ? "" : "es"}
                   </div>
-                </div>
+                </button>
                 {projectVideos.map((vid, idx: number) => (
               <div
                 key={vid.id}

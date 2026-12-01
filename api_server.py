@@ -44,6 +44,7 @@ from src.backend.security.access_registry import (
     append_access_event, load_registry, project_access_view, project_membership,
     put_membership, save_registry, upsert_account,
 )
+from src.backend.security.provider_registry import public_registry as public_provider_registry, save_provider as save_provider_registry, delete_credential as delete_provider_credential
 from src.backend.security.blind_review import BlindReviewError, blinded_evidence_view, create_blind_review, unblind_review
 
 # ffmpeg-python and direct subprocess consumers resolve these names from PATH.
@@ -14139,6 +14140,53 @@ async def get_ai_tools_provider_profiles() -> dict:
     return {"schema": "datascene.assistance_provider_profiles.v0.1", "providers": assistance_provider_profiles()}
 
 
+def _provider_admin(project_id: str, workspace_id: str, authorization: Optional[str]) -> Dict[str, Any]:
+    account = _signed_in_account(authorization)
+    member = _scoped_member(account, project_id, workspace_id)
+    try:
+        require_right(member, "project.settings.manage")
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return account
+
+
+@app.get("/api/admin/providers", response_model=dict)
+async def get_admin_providers(project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+    _provider_admin(project_id, workspace_id, authorization)
+    return public_provider_registry()
+
+
+@app.put("/api/admin/providers/{provider_id}", response_model=dict)
+async def put_admin_provider(provider_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    project_id, workspace_id = str(payload.get("project_id") or ""), str(payload.get("workspace_id") or "default")
+    account = _provider_admin(project_id, workspace_id, authorization)
+    try:
+        result = await asyncio.to_thread(save_provider_registry, provider_id, payload)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    registry = load_registry(ACCESS_REGISTRY_PATH)
+    append_access_event(registry, event_type="assistant_provider_configured", actor_analyst_id=account["analyst_id"], project_id=project_id, workspace_id=workspace_id, details={"provider_id": provider_id, "credential_value_recorded": False})
+    save_registry(ACCESS_REGISTRY_PATH, registry)
+    return result
+
+
+@app.post("/api/admin/providers/{provider_id}/test", response_model=dict)
+async def test_admin_provider(provider_id: str, payload: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None)) -> dict:
+    _provider_admin(str(payload.get("project_id") or ""), str(payload.get("workspace_id") or "default"), authorization)
+    try:
+        capabilities = await asyncio.wait_for(asyncio.to_thread(discover_capabilities, provider_id), timeout=65)
+    except (ProviderAdapterError, asyncio.TimeoutError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc) or "provider test timed out") from exc
+    return {"status": "operational", "capabilities": capabilities}
+
+
+@app.delete("/api/admin/providers/{provider_id}/credential", response_model=dict)
+async def delete_admin_provider_credential(provider_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+    _provider_admin(project_id, workspace_id, authorization)
+    await asyncio.to_thread(delete_provider_credential, provider_id)
+    return {"provider_id": provider_id, "credential_configured": False}
+
+
 @app.get("/api/ai-tools/providers/{provider_id}/capabilities", response_model=dict)
 async def get_ai_tools_provider_capabilities(provider_id: str) -> dict:
     """Discover configured capabilities without exposing provider credentials."""
@@ -14284,6 +14332,91 @@ async def delete_ai_tools_user_communications(analysis_id: str, payload: Dict[st
     return {"analysis_id": analysis_id, "deleted_count": deletion["deleted_count"], "tombstones": deletion["tombstones"]}
 
 
+@app.get("/api/ai-tools/evidence-at-time/{analysis_id}", response_model=dict)
+def get_ai_tools_evidence_at_time(
+    analysis_id: str,
+    source_time: float,
+    project_id: str = "",
+    source_revision: str = "",
+) -> dict:
+    """Return bounded, mature record snapshots for an explicit source position.
+
+    This lookup deliberately does not depend on the Forensic Evidence Board UI
+    being open or hydrated.  The returned snapshots still have to pass the
+    assistant's explicit-attachment resolver before any provider sees them.
+    """
+    status = get_analysis_entry(analysis_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    status_project_id = str(status.get("project_id") or "")
+    if project_id and status_project_id and project_id != status_project_id:
+        raise HTTPException(status_code=403, detail="Analysis is outside the active project boundary")
+    if source_time < 0:
+        raise HTTPException(status_code=400, detail="Source time must be non-negative")
+
+    master = status.get("vaa1_annotation_master_schema") or {}
+    corrections = status.get("annotation_corrections") if isinstance(status.get("annotation_corrections"), dict) else {}
+    coordinate_rows = corrections.get("manual_visual_annotations") if isinstance(corrections.get("manual_visual_annotations"), list) else []
+    snapshots: List[Dict[str, Any]] = []
+    if isinstance(master, dict):
+        source_id = str((master.get("linkage") or {}).get("analysis_id") or analysis_id)
+        version_material = {"master_schema": master, "manual_visual_annotations": coordinate_rows}
+        source_version_id = "sha256:" + hashlib.sha256(json.dumps(version_material, sort_keys=True, default=str).encode()).hexdigest()
+        rows = master_schema_candidates(master, source_id=source_id, source_version_id=source_version_id, coordinate_rows=coordinate_rows)
+        rows.extend(character_occurrence_candidates(coordinate_rows, source_id=source_id, source_version_id=source_version_id))
+        for row in rows:
+            if str(row.get("maturity_state") or "") != "confirmed":
+                continue
+            temporal = row.get("temporal_scope") if isinstance(row.get("temporal_scope"), dict) else {}
+            try:
+                start = float(temporal.get("start_seconds", temporal.get("start", source_time)))
+                end = float(temporal.get("end_seconds", temporal.get("end", start)))
+            except (TypeError, ValueError):
+                continue
+            if start <= source_time <= max(start, end):
+                snapshots.append({
+                    "ref": f"evidence:{row['id']}", "label": str(row.get("label") or row["id"]),
+                    "kind": "evidence", "content": json.dumps(row, ensure_ascii=False, default=str),
+                    "analysisId": analysis_id, "startSeconds": start, "endSeconds": max(start, end),
+                    "sourceRevision": source_revision or source_version_id, "sourcePanel": "ForensicEvidenceBoard",
+                    "claimId": str(row["id"]), "claimType": str(row.get("modality") or "evidence"),
+                    "tracebackRecordIds": [str((row.get("canonical_ref") or {}).get("record_id") or row["id"])],
+                    "evidenceAuthority": str(row.get("authority") or "confirmed_master_schema"),
+                })
+
+    behavioral = read_json_any_artifact(RESULTS_DIR / analysis_id / "behavioral_forensic_profile.json") or {}
+    timeline = (
+        behavioral.get("timeline")
+        or ((behavioral.get("behavioral") or {}).get("timeline") if isinstance(behavioral.get("behavioral"), dict) else [])
+        or []
+    ) if isinstance(behavioral, dict) else []
+    for row in timeline:
+        if not isinstance(row, dict) or str(row.get("maturity") or "") != "mature_confirmed":
+            continue
+        interval = row.get("source_interval") if isinstance(row.get("source_interval"), dict) else {}
+        try:
+            start, end = float(interval.get("start")), float(interval.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if start <= source_time <= max(start, end):
+            record_id = str(row.get("record_id") or f"behavioral:{len(snapshots)}")
+            snapshots.append({
+                "ref": f"evidence:{record_id}", "label": str(row.get("label") or record_id),
+                "kind": "evidence", "content": json.dumps(row, ensure_ascii=False, default=str),
+                "analysisId": analysis_id, "startSeconds": start, "endSeconds": max(start, end),
+                "sourceRevision": source_revision, "sourcePanel": "BehavioralForensics",
+                "claimId": record_id, "claimType": str(row.get("family") or "behavioral"),
+                "tracebackRecordIds": [str(value) for value in row.get("traceback_refs") or []],
+                "evidenceAuthority": str(row.get("authority") or "mature_confirmed"),
+            })
+    return {
+        "schema": "datascene.assistant_evidence_attachment_set.v0.1",
+        "analysis_id": analysis_id, "project_id": project_id or status_project_id,
+        "source_time": source_time, "source_revision": source_revision,
+        "records": snapshots[:20], "record_count": min(len(snapshots), 20),
+    }
+
+
 @app.post("/api/ai-tools/chat/respond", response_model=dict)
 async def respond_to_ai_tools_chat(payload: Dict[str, Any] = Body(...)) -> dict:
     """Run one bounded assistant turn without granting canonical authority."""
@@ -14298,6 +14431,9 @@ async def respond_to_ai_tools_chat(payload: Dict[str, Any] = Body(...)) -> dict:
     status = get_analysis_entry(analysis_id) if analysis_id else None
     context: Dict[str, Any] | None = None
     provider_id = str(payload.get("provider_id") or "local_datascene")
+    target_id = str(payload.get("target_id") or "").strip()
+    if provider_id == "local_datascene" and target_id not in {"", "local_datascene"}:
+        raise HTTPException(status_code=400, detail="local Datascene accepts only the local_datascene target")
 
     def persist_traffic(response_state: str, response_material: Optional[Dict[str, Any]] = None, failure_code: str = "") -> Optional[dict]:
         if status is None:
@@ -14318,7 +14454,7 @@ async def respond_to_ai_tools_chat(payload: Dict[str, Any] = Body(...)) -> dict:
             started_at=started_at,
             completed_at=utc_now_iso(),
             duration_ms=(time.perf_counter() - started_clock) * 1000.0,
-            request_material={"prompt": str(payload.get("prompt") or ""), "context": raw_context, "provider_id": provider_id},
+            request_material={"prompt": str(payload.get("prompt") or ""), "context": raw_context, "provider_id": provider_id, "target_id": target_id},
             response_state=response_state,
             response_material=response_material,
             disclosed_record_refs=raw_refs,
@@ -14390,6 +14526,7 @@ async def respond_to_ai_tools_chat(payload: Dict[str, Any] = Body(...)) -> dict:
                 context=context,
                 disclosure_authorized=payload.get("disclosure_authorized") is True,
                 correlation_id=correlation_id,
+                target_id=target_id,
             )
         )
         turn_cost = float(((response.get("provider_execution") or {}).get("estimated_cost") or {}).get("amount") or 0)
@@ -15779,6 +15916,20 @@ def get_forensic_evidence_board(analysis_id: str, project_id: str, workspace_id:
             if not review:
                 raise HTTPException(status_code=404, detail="Active blinded review was not found in this project boundary")
             board = {**board, "evidence": [blinded_evidence_view(row, review) for row in board.get("evidence", [])], "claims": [blinded_evidence_view(row, review) for row in board.get("claims", [])], "blind_review": {"review_id": blind_review_id, "status": "blinded"}}
+        # Include the lightweight restart receipts with the board itself.  The
+        # master-schema candidate expansion can be large and must not delay the
+        # three primary forensic lenses from becoming usable.
+        board["persisted_lenses"] = {
+            lens: projection
+            for lens in ("behavioral", "communication", "media")
+            if (projection := _persisted_forensic_lens_projection(
+                analysis_id=analysis_id,
+                project_id=project_id,
+                workspace_id=workspace_id,
+                lens=lens,
+                board=board,
+            )) is not None
+        }
         return board
     except EvidenceBoardError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -15799,11 +15950,93 @@ def get_forensic_master_schema_candidates(analysis_id: str, project_id: str, wor
     board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
     admitted = {row.get("id"): row for row in board.get("evidence", [])}
     candidates = [{**row, **({"visual_coordinates": admitted[row["id"]].get("visual_coordinates"), "coordinate_provenance": admitted[row["id"]].get("coordinate_provenance"), "eligibility": "admitted"} if row["id"] in admitted else {})} for row in candidates]
-    return {"analysis_id": analysis_id, "project_id": project_id, "workspace_id": workspace_id, "source_version_id": source_version_id, "candidates": candidates, "summary": {"total": len(candidates), "eligible": sum(row.get("eligibility") == "eligible_for_review" for row in candidates), "admitted": sum(row.get("eligibility") == "admitted" for row in candidates), "missing_visual_coordinates": sum(row.get("eligibility") == "missing_visual_coordinates" for row in candidates)}}
+    # Restart hydration must not depend on three additional, potentially slow
+    # projection requests.  Surface the already-persisted governed profiles in
+    # the candidate response that the Evidence Board necessarily loads.  A
+    # missing entry remains explicit and may be rebuilt by its dedicated lens
+    # endpoint; existing detections are never rerun or replaced here.
+    persisted_lenses = {
+        lens: projection
+        for lens in ("behavioral", "communication", "media")
+        if (projection := _persisted_forensic_lens_projection(
+            analysis_id=analysis_id,
+            project_id=project_id,
+            workspace_id=workspace_id,
+            lens=lens,
+            board=board,
+        )) is not None
+    }
+    return {
+        "analysis_id": analysis_id,
+        "project_id": project_id,
+        "workspace_id": workspace_id,
+        "source_version_id": source_version_id,
+        "candidates": candidates,
+        "persisted_lenses": persisted_lenses,
+        "summary": {
+            "total": len(candidates),
+            "eligible": sum(row.get("eligibility") == "eligible_for_review" for row in candidates),
+            "admitted": sum(row.get("eligibility") == "admitted" for row in candidates),
+            "missing_visual_coordinates": sum(row.get("eligibility") == "missing_visual_coordinates" for row in candidates),
+        },
+    }
+
+
+def _persisted_forensic_lens_projection(
+    *, analysis_id: str, project_id: str, workspace_id: str, lens: str, board: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """Return the last governed lens receipt without rerunning its producers."""
+    names = {
+        "behavioral": "behavioral_forensic_profile.json",
+        "communication": "communicational_profile.json",
+        "media": "media_profile.json",
+    }
+    artifact = read_json_any_artifact(RESULTS_DIR / analysis_id / names[lens]) or {}
+    if not isinstance(artifact, dict):
+        return None
+    if lens == "behavioral":
+        profile = artifact
+        if str(profile.get("analysis_id") or analysis_id) != analysis_id:
+            return None
+    else:
+        if (
+            str(artifact.get("analysis_id") or "") != analysis_id
+            or str(artifact.get("project_id") or "") != project_id
+            or str(artifact.get("workspace_id") or "default") != workspace_id
+        ):
+            return None
+        profile = artifact.get("profile")
+        if not isinstance(profile, dict):
+            return None
+    profile_summary = profile.get("summary") if isinstance(profile.get("summary"), dict) else {}
+    available = int(profile_summary.get("available_fields") or profile_summary.get("measurement_count") or 0)
+    evidence = [row for row in board.get("evidence", []) if isinstance(row, dict)]
+    claims = [row for row in board.get("claims", []) if isinstance(row, dict)]
+    return {
+        "schema": "datascene.forensic_lens_projection.v1",
+        "lens": lens,
+        "status": str(profile.get("status") or ("completed" if available else "not_available")),
+        "project_id": project_id,
+        "workspace_id": workspace_id,
+        "analysis_id": analysis_id,
+        "board_revision": int(board.get("revision") or 0),
+        "projection_only": True,
+        "reuse_existing_detections": True,
+        "persisted_profile": True,
+        "limitations": list(profile.get("limitations") or []),
+        "summary": {"evidence": len(evidence), "claims": len(claims)},
+        "profile": {lens: profile},
+        "profile_artifact": {
+            "schema": artifact.get("schema") or profile.get("schema"),
+            "path": str(RESULTS_DIR / analysis_id / names[lens]),
+            "profile_sha256": artifact.get("profile_sha256") or profile.get("profile_sha256"),
+            "generated_at": artifact.get("generated_at") or profile.get("generated_at"),
+        },
+    }
 
 
 @app.get("/api/forensic-board/{analysis_id}/lenses/media", response_model=dict)
-def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str = "default", refresh: bool = False, authorization: Optional[str] = Header(default=None)) -> dict:
     _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     try:
         # Reconcile and durably surface all source metadata before any lens
@@ -15811,6 +16044,10 @@ def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str
         # legacy, imported and newly analysed media.
         write_source_media_metadata_files(status, refresh_master_schema=False)
         board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        if not refresh:
+            persisted = _persisted_forensic_lens_projection(analysis_id=analysis_id, project_id=project_id, workspace_id=workspace_id, lens="media", board=board)
+            if persisted:
+                return persisted
         master = status.get("vaa1_annotation_master_schema") or {}
         result_dir = RESULTS_DIR / analysis_id
         persisted_corrections = read_json_any_artifact(result_dir / "annotation_corrections.json") or {}
@@ -15922,10 +16159,14 @@ def get_forensic_media_lens(analysis_id: str, project_id: str, workspace_id: str
 
 
 @app.get("/api/forensic-board/{analysis_id}/lenses/communication", response_model=dict)
-def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace_id: str = "default", authorization: Optional[str] = Header(default=None)) -> dict:
+def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace_id: str = "default", refresh: bool = False, authorization: Optional[str] = Header(default=None)) -> dict:
     _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     try:
         board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        if not refresh:
+            persisted = _persisted_forensic_lens_projection(analysis_id=analysis_id, project_id=project_id, workspace_id=workspace_id, lens="communication", board=board)
+            if persisted:
+                return persisted
         master = status.get("vaa1_annotation_master_schema") or {}
         result_dir = RESULTS_DIR / analysis_id
         persisted_corrections = read_json_any_artifact(result_dir / "annotation_corrections.json") or {}
@@ -15999,12 +16240,17 @@ def get_forensic_behavioral_lens(
     analysis_id: str,
     project_id: str,
     workspace_id: str = "default",
+    refresh: bool = False,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     """Hydrate the Behavioral Forensics profile without creating semantic truth."""
     _, status, path = _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
     try:
         board = load_forensic_board(path, project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id)
+        if not refresh:
+            persisted = _persisted_forensic_lens_projection(analysis_id=analysis_id, project_id=project_id, workspace_id=workspace_id, lens="behavioral", board=board)
+            if persisted:
+                return persisted
         result_dir = RESULTS_DIR / analysis_id
         results = status.get("results") if isinstance(status.get("results"), dict) else {}
         visual = results.get("visual_analysis") if isinstance(results.get("visual_analysis"), dict) else {}

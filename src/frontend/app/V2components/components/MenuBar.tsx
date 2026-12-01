@@ -76,6 +76,48 @@ type UploadMetadataDraft = {
   notes: string;
 };
 
+type MenuEntry = {
+  label: string;
+  onClick?: () => void;
+  submenu?: MenuEntry[];
+  disabled?: boolean;
+  hint?: string;
+};
+
+function MenuEntries({
+  entries,
+  onSelect,
+}: {
+  entries: MenuEntry[];
+  onSelect: (event: React.MouseEvent, action?: () => void) => void;
+}) {
+  return (
+    <>
+      {entries.map((entry) => (
+        <div key={entry.label} className="group/menu-entry relative">
+          <button
+            type="button"
+            disabled={entry.disabled}
+            onClick={(event) => {
+              if (!entry.submenu) onSelect(event, entry.onClick);
+            }}
+            className="flex w-full min-w-52 items-center justify-between gap-4 px-3 py-1.5 text-left transition-colors hover:bg-[#3a3a3a] disabled:cursor-not-allowed disabled:text-slate-600 disabled:hover:bg-transparent"
+            title={entry.hint}
+          >
+            <span>{entry.label}</span>
+            {entry.submenu ? <span className="text-[10px] text-slate-500">›</span> : null}
+          </button>
+          {entry.submenu ? (
+            <div className="invisible absolute left-full top-0 z-[60] min-w-60 border border-[#0a0a0a] bg-[#2a2a2a] opacity-0 shadow-xl transition group-hover/menu-entry:visible group-hover/menu-entry:opacity-100 group-focus-within/menu-entry:visible group-focus-within/menu-entry:opacity-100">
+              <MenuEntries entries={entry.submenu} onSelect={onSelect} />
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </>
+  );
+}
+
 function MetaHint({ children }: { children: React.ReactNode }) {
   return <div className="mt-1 text-[10px] text-slate-500">{children}</div>;
 }
@@ -1003,19 +1045,50 @@ export function MenuBar() {
       ],
     },
     {
-      label: "Session",
+      label: "Project",
       submenu: [
         {
-          label: "Clear Program",
-          onClick: () => {
-            void handleClearProgram();
-          },
+          label: "Search",
+          onClick: () => openPanel("Search", selectedVideoId ? { videoId: selectedVideoId } : {}),
         },
         {
-          label: "Reload UI / Refresh Workspace",
-          onClick: () => {
-            handleRefreshWorkspace();
-          },
+          label: "Analysis & processing",
+          submenu: [
+            { label: "Analysis setup", onClick: () => openToolsSection("analysis") },
+            { label: "Annotation workspace", onClick: openAnnotationWorkspace },
+          ],
+        },
+        {
+          label: "Governance",
+          submenu: [
+            { label: "Master schema", onClick: () => openSchemaPanel("MasterSchema") },
+            { label: "Data maturation", onClick: () => openSchemaPanel("DataMaturation") },
+          ],
+        },
+        {
+          label: "Reports & activity",
+          submenu: [
+            { label: "Analysis report", onClick: () => openPanel("AnalysisReport", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Mission records", onClick: () => openToolsSection("mission") },
+          ],
+        },
+        {
+          label: "Project settings",
+          submenu: [
+            { label: "Sources & connections", onClick: () => openPanel("WebSources", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Languages & morphology", onClick: () => openToolsSection("morphology") },
+            { label: "AI & automation", onClick: () => openToolsSection("ai_agent") },
+            { label: "Render profiles", onClick: () => openToolsSection("forensic") },
+            { label: "People & access", onClick: () => openPanel("AdminAccess") },
+            { label: "Observability", onClick: () => openSourceLinkedPanel("AdminObservability") },
+          ],
+        },
+        {
+          label: "Workspace",
+          submenu: [
+            { label: "Reload UI / Refresh Workspace", onClick: handleRefreshWorkspace },
+            { label: "Clear program…", onClick: () => void handleClearProgram() },
+          ],
         },
       ],
     },
@@ -1023,265 +1096,93 @@ export function MenuBar() {
       label: "Lenses",
       submenu: [
         {
-          label: "Action Leaf",
-          onClick: () => {
-            openSchemaPanel("ManualAction");
-          },
+          label: "Forensics",
+          submenu: [
+            { label: "Forensics analysis", onClick: () => openSourceLinkedPanel("ForensicEvidenceBoard") },
+          ],
         },
         {
-          label: "Cinematic Cues",
-          onClick: () => {
-            openSchemaPanel("ManualCinematicCues");
-          },
+          label: "Narrative",
+          submenu: [
+            { label: "Meaning and Plot", onClick: () => openPanel("MeaningPlot", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Narrative Agent", onClick: () => openSchemaPanel("ManualIdentification") },
+            { label: "Scene Cards", onClick: () => openPanel("SceneCards", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+          ],
         },
         {
-          label: "Expression Lens",
-          onClick: () => {
-            openPanel("Expressions");
-          },
+          label: "Data science",
+          submenu: [
+            { label: "Parts of Speech Recognition", onClick: () => openPanel("POS") },
+            { label: "Quantified text", onClick: () => openPanel("Quant") },
+            { label: "StatsKit", onClick: () => openSourceLinkedPanel("StatsKit") },
+          ],
         },
         {
-          label: "Narrative Agent Leaf",
-          onClick: () => {
-            openSchemaPanel("ManualIdentification");
-          },
+          label: "Social",
+          disabled: true,
+          hint: "Reserved for the forthcoming sociological schema.",
         },
         {
-          label: "Master Schema",
-          onClick: () => {
-            openSchemaPanel("MasterSchema");
-          },
+          label: "Detections",
+          submenu: [
+            { label: "Action", onClick: () => openSchemaPanel("ManualAction") },
+            { label: "Audio", onClick: () => openPanel("Audio", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Cinematic clues", onClick: () => openSchemaPanel("ManualCinematicCues") },
+            { label: "Expressions", onClick: () => openPanel("Expressions") },
+            { label: "Objects", onClick: () => openPanel("OBJDetection") },
+            { label: "OCR", onClick: () => openPanel("OCR") },
+            { label: "Prosody", onClick: () => openPanel("Audio", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Visual cues", onClick: () => openToolsSection("visual") },
+            { label: "Movement", onClick: () => openSchemaPanel("ManualMovement") },
+            { label: "Lips", onClick: () => openPanel("Audio", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Music", onClick: () => openPanel("Audio", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Transcript", onClick: () => openPanel("Transcript") },
+            { label: "Face records", onClick: () => openToolsSection("face") },
+            { label: "Language records", onClick: () => openToolsSection("language") },
+          ],
         },
         {
-          label: "Data Maturation",
-          onClick: () => {
-            openSchemaPanel("DataMaturation");
-          },
-        },
-        {
-          label: "StatsKit",
-          onClick: () => {
-            openSourceLinkedPanel("StatsKit");
-          },
-        },
-        {
-          label: "OBJ Detection Lens",
-          onClick: () => {
-            openPanel("OBJDetection");
-          },
-        },
-        {
-          label: "OCR Lens",
-          onClick: () => {
-            openPanel("OCR");
-          },
-        },
-        {
-          label: "POS analysis Lens",
-          onClick: () => {
-            openPanel("POS");
-          },
-        },
-        {
-          label: "Quantitative Analysis",
-          onClick: () => {
-            openPanel("Quant");
-          },
-        },
-        {
-          label: "Scene Leaf",
-          onClick: () => {
-            openSchemaPanel("ManualScene");
-          },
-        },
-        {
-          label: "Scene Cards",
-          onClick: () => {
-            openPanel("SceneCards", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Search",
-          onClick: () => {
-            openPanel("Search", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Transcript Lens",
-          onClick: () => {
-            openPanel("Transcript");
-          },
+          label: "Source media",
+          submenu: [
+            { label: "Metadata", onClick: () => openPanel("SourceMediaMetadata", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+          ],
         },
       ],
     },
     {
       label: "Window",
       submenu: [
+        { label: "Restore windows", onClick: handleRestoreWindows },
+        { label: "Video player", onClick: () => openPanel("VideoPanel") },
+        { label: "Download manager", onClick: () => openPanel("DownloadPanel") },
+        { label: "Analysis Report", onClick: () => openPanel("AnalysisReport", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+        { label: "Search", onClick: () => openPanel("Search", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+        { label: "Traceback", onClick: () => openPanel("TracebackDrawer", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+        { label: "Time Bank", onClick: () => openPanel("TimeBank", selectedVideoId ? { videoId: selectedVideoId } : {}) },
         {
-          label: "Analysis Report",
-          onClick: () => {
-            openPanel("AnalysisReport", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Audio",
-          onClick: () => {
-            if (selectedVideoId) {
-              eventBus.emit("videoIdChanged", selectedVideoId);
-            }
-            openPanel("Audio", selectedVideoId ? { videoId: selectedVideoId } : {});
-            if (selectedVideoId) {
-              window.setTimeout(() => {
-                eventBus.emit("videoIdChanged", selectedVideoId);
-              }, 0);
-            }
-          },
-        },
-        {
-          label: "Download Manager",
-          onClick: () => {
-            openPanel("DownloadPanel");
-          },
-        },
-        {
-          label: "Meaning / Plot",
-          onClick: () => {
-            openPanel("MeaningPlot", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Scene Cards",
-          onClick: () => {
-            openPanel("SceneCards", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Search",
-          onClick: () => {
-            openPanel("Search", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Restore Windows",
-          onClick: () => {
-            handleRestoreWindows();
-          },
-        },
-        {
-          label: "Source Media",
-          onClick: () => {
-            openPanel("SourceMediaMetadata");
-          },
-        },
-        {
-          label: "Web Sources",
-          onClick: () => {
-            openPanel("WebSources", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "StatsKit",
-          onClick: () => {
-            openSourceLinkedPanel("StatsKit");
-          },
-        },
-        {
-          label: "Traceback",
-          onClick: () => {
-            openPanel(
-              "TracebackDrawer",
-              selectedVideoId ? { videoId: selectedVideoId } : {},
-            );
-          },
-        },
-        {
-          label: "Admin / Observability",
-          onClick: () => {
-            openSourceLinkedPanel("AdminObservability");
-          },
-        },
-        {
-          label: "Admin / Access",
-          onClick: () => {
-            openPanel("AdminAccess");
-          },
-        },
-        {
-          label: "Forensic Evidence Board",
-          onClick: () => {
-            openSourceLinkedPanel("ForensicEvidenceBoard");
-          },
-        },
-        {
-          label: "Time Bank",
-          onClick: () => {
-            openPanel("TimeBank", selectedVideoId ? { videoId: selectedVideoId } : {});
-          },
-        },
-        {
-          label: "Toolbox",
-          onClick: () => {
-            openPanel("ToolsPanel");
-          },
-        },
-        {
-          label: "Video Player",
-          onClick: () => {
-            openPanel("VideoPanel");
-          },
-        },
-      ],
-    },
-    {
-      label: "Tools",
-      submenu: [
-        {
-          label: "Analysis Setup",
-          onClick: () => {
-            openToolsSection("analysis");
-          },
-        },
-        {
-          label: "Annotation workspace",
-          onClick: () => {
-            openAnnotationWorkspace();
-          },
-        },
-        {
-          label: "Face Records",
-          onClick: () => {
-            openToolsSection("face");
-          },
-        },
-        {
-          label: "Language Records",
-          onClick: () => {
-            openToolsSection("language");
-          },
-        },
-        {
-          label: "Mission Records",
-          onClick: () => {
-            openToolsSection("mission");
-          },
-        },
-        {
-          label: "Morphology Catalog",
-          onClick: () => {
-            openToolsSection("morphology");
-          },
-        },
-        {
-          label: "Visual cues",
-          onClick: () => {
-            openToolsSection("visual");
-          },
-        },
-        {
-          label: "Admin / Observability",
-          onClick: () => {
-            openSourceLinkedPanel("AdminObservability");
-          },
+          label: "All features",
+          submenu: [
+            { label: "Analysis report", onClick: () => openPanel("AnalysisReport", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Audio", onClick: () => openPanel("Audio", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Forensics analysis", onClick: () => openSourceLinkedPanel("ForensicEvidenceBoard") },
+            { label: "Meaning / Plot", onClick: () => openPanel("MeaningPlot", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Narrative Agent Leaf", onClick: () => openSchemaPanel("ManualIdentification") },
+            { label: "Scene Cards", onClick: () => openPanel("SceneCards", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Source media", onClick: () => openPanel("SourceMediaMetadata", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "Web sources", onClick: () => openPanel("WebSources", selectedVideoId ? { videoId: selectedVideoId } : {}) },
+            { label: "StatsKit", onClick: () => openSourceLinkedPanel("StatsKit") },
+            { label: "Master schema", onClick: () => openSchemaPanel("MasterSchema") },
+            { label: "Data maturation", onClick: () => openSchemaPanel("DataMaturation") },
+            { label: "Admin / Observability", onClick: () => openSourceLinkedPanel("AdminObservability") },
+            { label: "Admin / Access", onClick: () => openPanel("AdminAccess") },
+            { label: "Toolbox", onClick: () => openPanel("ToolsPanel") },
+            { label: "Analysis setup", onClick: () => openToolsSection("analysis") },
+            { label: "Annotation workspace", onClick: openAnnotationWorkspace },
+            { label: "Mission records", onClick: () => openToolsSection("mission") },
+            { label: "Morphology catalog", onClick: () => openToolsSection("morphology") },
+            { label: "AI Agent processes", onClick: () => openToolsSection("ai_agent") },
+            { label: "Forensic render", onClick: () => openToolsSection("forensic") },
+          ],
         },
       ],
     },
@@ -1336,19 +1237,10 @@ export function MenuBar() {
           {/* Sub Menu */}
             {item.submenu && openMenu === index && (
               <div
-                className="absolute left-0 top-full bg-[#2a2a2a] 
-                          border border-[#0a0a0a] shadow-lg z-50 w-40"
+                className="absolute left-0 top-full z-50 min-w-56 border border-[#0a0a0a] bg-[#2a2a2a] shadow-lg"
                 onClick={(e) => e.stopPropagation()}
               >
-                {item.submenu.map((sub, subIndex) => (
-                  <button
-                    key={subIndex}
-                    onClick={(e) => handleSubClick(e, sub.onClick)}
-                    className="w-full text-left px-3 py-1 hover:bg-[#3a3a3a] transition-colors"
-                  >
-                    {sub.label}
-                  </button>
-                ))}
+                <MenuEntries entries={item.submenu as MenuEntry[]} onSelect={handleSubClick} />
               </div>
             )}
           </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyboardEvent, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   apiService,
   type AiToolsAssistanceWorkflowResult,
@@ -26,6 +26,43 @@ type GlobalAssistantFieldProps = {
   cursor: number;
   sourceRevision?: string | null;
 };
+
+const DATED_MODEL_SNAPSHOT = /-\d{4}-\d{2}-\d{2}$/;
+const NON_CHAT_MODEL_MARKERS = [
+  "audio",
+  "embedding",
+  "healthcare",
+  "image",
+  "live",
+  "moderation",
+  "realtime",
+  "search-api",
+  "transcribe",
+  "tts",
+  "whisper",
+];
+
+function selectableProviderTargets(providerId: string, result: Record<string, unknown>): string[] {
+  const raw = Array.isArray(result.models)
+    ? result.models
+    : Array.isArray(result.tools)
+      ? result.tools
+      : [];
+  const targets = raw.filter((value): value is string => typeof value === "string" && Boolean(value));
+  if (providerId !== "external_api") return Array.from(new Set(targets)).sort();
+  const configured = typeof result.selected_model === "string" ? result.selected_model : "";
+  const chatAliases = targets.filter((model) => {
+    const normalized = model.toLowerCase();
+    if (model !== configured && DATED_MODEL_SNAPSHOT.test(normalized)) return false;
+    if (NON_CHAT_MODEL_MARKERS.some((marker) => normalized.includes(marker))) return false;
+    return normalized === "chat-latest" || normalized.startsWith("gpt-") || /^o\d(?:-|$)/.test(normalized);
+  });
+  return Array.from(new Set([configured, ...chatAliases].filter(Boolean))).sort((left, right) => {
+    if (left === configured) return -1;
+    if (right === configured) return 1;
+    return left.localeCompare(right, undefined, { numeric: true });
+  });
+}
 
 type AssistantThreadMessage = {
   id: string;
@@ -155,6 +192,8 @@ export default function GlobalAssistantField({
 }: GlobalAssistantFieldProps) {
   const [providers, setProviders] = useState<AiToolsProviderProfile[]>([]);
   const [modelId, setModelId] = useState("local_datascene");
+  const [targetId, setTargetId] = useState("local_datascene");
+  const [availableTargets, setAvailableTargets] = useState<string[]>(["local_datascene"]);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<AssistantThreadMessage[]>([]);
   const [attachments, setAttachments] = useState<AssistantContextAttachment[]>([]);
@@ -186,12 +225,23 @@ export default function GlobalAssistantField({
   const [communicationConsent, setCommunicationConsent] = useState<AiToolsCommunicationConsent | null>(null);
   const [consentSaving, setConsentSaving] = useState(false);
   const [deletionArmed, setDeletionArmed] = useState(false);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceStatus, setEvidenceStatus] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const projectId = activeProjectScopeId();
   const threadKey = threadStorageKey(projectId);
   const attachmentsKey = attachmentStorageKey(projectId);
   const selectedProvider = providers.find((provider) => provider.provider_id === modelId);
   const requiresDisclosureAuthorization = Boolean(selectedProvider?.network_access);
+
+  const reloadProviderProfiles = useCallback(async () => {
+    const result = await apiService.getAiToolsProviderProfiles();
+    setProviders(result.providers);
+    setModelId((current) => {
+      const currentProfile = result.providers.find((provider) => provider.provider_id === current);
+      return currentProfile?.ready ? current : "local_datascene";
+    });
+  }, []);
 
   useEffect(() => {
     setMessages(readThread(threadKey));
@@ -258,6 +308,10 @@ export default function GlobalAssistantField({
     };
     const attach = (incoming: AssistantContextAttachment) => {
       if (!incoming?.ref || !incoming?.label) return;
+      let recordSnapshot: unknown = incoming.content || "";
+      if (incoming.content) {
+        try { recordSnapshot = JSON.parse(incoming.content); } catch { recordSnapshot = incoming.content; }
+      }
       const normalized: AssistantContextAttachment = {
         ...incoming,
         analysisId: incoming.analysisId || analysisId || undefined,
@@ -267,6 +321,17 @@ export default function GlobalAssistantField({
         tracebackRecordIds: incoming.tracebackRecordIds?.length
           ? incoming.tracebackRecordIds
           : incoming.claimId ? [incoming.claimId] : [],
+        content: JSON.stringify({
+          schema: "datascene.assistant_explicit_attachment.v0.1",
+          analysis_id: incoming.analysisId || analysisId || null,
+          source_revision: incoming.sourceRevision || sourceRevision || null,
+          source_range: { start_seconds: incoming.startSeconds ?? null, end_seconds: incoming.endSeconds ?? null },
+          source_panel: incoming.sourcePanel || "UnknownPanel",
+          claim: { id: incoming.claimId || incoming.ref, type: incoming.claimType || incoming.kind },
+          evidence_authority: incoming.evidenceAuthority || "panel_snapshot_unconfirmed",
+          traceback_record_ids: incoming.tracebackRecordIds || [],
+          record_snapshot: recordSnapshot,
+        }),
       };
       setAttachments((current) => {
         const next = [...current.filter((item) => item.ref !== normalized.ref), normalized].slice(-20);
@@ -297,6 +362,32 @@ export default function GlobalAssistantField({
   };
 
   const clearThread = () => persistMessages([]);
+  useEffect(() => {
+    if (!open || !analysisId) return;
+    let active = true;
+    void apiService.getAiToolsChatRecord(analysisId).then((record) => {
+      if (!active) return;
+      setDurableRecord(record);
+      const merged = new Map<string, AssistantThreadMessage>();
+      [...readThread(threadKey), ...messagesFromAnalysisRecord(record)]
+        .forEach((message) => merged.set(message.id, message));
+      persistMessages(Array.from(merged.values())
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+        .slice(-100));
+    }).catch((reason) => {
+      if (active) setError(reason instanceof Error ? reason.message : "The analysis conversation record could not be refreshed.");
+    });
+    void apiService.getAiToolsTrafficRecord(analysisId)
+      .then((record) => { if (active) setTrafficRecord(record); })
+      .catch(() => undefined);
+    void apiService.getAiToolsAssistanceResults(analysisId)
+      .then((record) => { if (active) setWorkflowResults(record.results); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  // Opening the assistant is the explicit refresh boundary. persistMessages is
+  // intentionally excluded because it is recreated on render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, analysisId, threadKey]);
   const persistAttachments = (next: AssistantContextAttachment[]) => {
     setAttachments(next);
     setBrowserStorageItem(attachmentsKey, JSON.stringify(next));
@@ -304,6 +395,42 @@ export default function GlobalAssistantField({
   };
   const removeAttachment = (ref: string) => {
     persistAttachments(attachments.filter((item) => item.ref !== ref));
+  };
+
+  const attachCurrentTimeEvidence = async () => {
+    setOpen(true);
+    if (!analysisId) {
+      setError("Select an analysis before attaching source evidence.");
+      return;
+    }
+    setError("");
+    setEvidenceLoading(true);
+    setEvidenceStatus(`Resolving mature evidence at ${formatPreciseSourceTime(cursor)}…`);
+    try {
+      const result = await apiService.getAiToolsEvidenceAtTime(
+        analysisId, cursor, projectId, sourceRevision || undefined,
+      );
+      const records = result.records as AssistantContextAttachment[];
+      if (!records.length) {
+        setEvidenceStatus(`No mature governed evidence overlaps ${formatPreciseSourceTime(cursor)}.`);
+        return;
+      }
+      const complete = records.filter((record) => record.ref && record.label && record.content);
+      const next = [...attachments];
+      complete.forEach((record) => {
+        const index = next.findIndex((item) => item.ref === record.ref);
+        if (index >= 0) next[index] = record;
+        else next.push(record);
+      });
+      persistAttachments(next.slice(-20));
+      setEvidenceStatus(`${complete.length} mature evidence record${complete.length === 1 ? "" : "s"} attached with analysis, revision, time and traceback syntax.`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "Mature evidence could not be resolved.";
+      setError(message);
+      setEvidenceStatus("");
+    } finally {
+      setEvidenceLoading(false);
+    }
   };
 
   const openAttachmentSource = (attachment: AssistantContextAttachment) => {
@@ -352,25 +479,46 @@ export default function GlobalAssistantField({
 
   useEffect(() => {
     let active = true;
-    void apiService.getAiToolsProviderProfiles()
-      .then((result) => {
-        if (!active) return;
-        setProviders(result.providers);
-        const preferred = result.providers.find((provider) => provider.ready)?.provider_id;
-        if (preferred) setModelId(preferred);
-      })
-      .catch(() => {
+    const refresh = () => {
+      void reloadProviderProfiles().catch(() => {
         if (active) setProviders([]);
       });
+    };
+    refresh();
+    window.addEventListener("vaa1-provider-configuration-changed", refresh);
     return () => {
       active = false;
+      window.removeEventListener("vaa1-provider-configuration-changed", refresh);
     };
-  }, []);
+  }, [reloadProviderProfiles]);
+
+  useEffect(() => {
+    let active = true;
+    if (modelId === "local_datascene") {
+      setAvailableTargets(["local_datascene"]);
+      setTargetId("local_datascene");
+      return () => { active = false; };
+    }
+    setAvailableTargets([]);
+    void apiService.getAiToolsProviderCapabilities(modelId).then((result) => {
+      if (!active) return;
+      const targets = selectableProviderTargets(modelId, result);
+      const selected = typeof result.selected_model === "string" ? result.selected_model : typeof result.selected_tool === "string" ? result.selected_tool : targets[0];
+      setAvailableTargets(targets);
+      if (selected && targets.includes(selected)) setTargetId(selected);
+    }).catch((reason) => {
+      if (active) setError(reason instanceof Error ? reason.message : "Provider capabilities could not be loaded.");
+    });
+    return () => { active = false; };
+  }, [modelId]);
 
   const openSettings = () => {
     setOpen(false);
     setSettingsOpen(true);
     setSettingsMessage("");
+    void reloadProviderProfiles().catch((reason) => {
+      setSettingsMessage(reason instanceof Error ? reason.message : "Provider readiness could not be refreshed.");
+    });
   };
 
   const reloadSettings = async () => {
@@ -413,8 +561,11 @@ export default function GlobalAssistantField({
     setCapabilityStatus("Checking…");
     try {
       const result = await apiService.getAiToolsProviderCapabilities(assistantSettings.preferred_provider_id);
-      const choices = Array.isArray(result.models) ? result.models : Array.isArray(result.tools) ? result.tools : [];
-      setCapabilityStatus(`Ready${choices.length ? ` · ${choices.length} available` : ""}`);
+      const targets = selectableProviderTargets(assistantSettings.preferred_provider_id, result);
+      const configured = typeof result.selected_model === "string" ? result.selected_model : typeof result.selected_tool === "string" ? result.selected_tool : targets[0];
+      setAvailableTargets(targets);
+      if (configured && targets.includes(configured)) setTargetId(configured);
+      setCapabilityStatus(`Ready${targets.length ? ` · ${targets.length} compatible targets` : ""}`);
     } catch (reason) {
       setCapabilityStatus(reason instanceof Error ? reason.message : "Provider is unavailable.");
     }
@@ -587,7 +738,14 @@ export default function GlobalAssistantField({
 
   const submit = async () => {
     const prompt = draft.trim();
-    if (!prompt || loading || (requiresDisclosureAuthorization && !disclosureAuthorized)) return;
+    if (!prompt || loading || (modelId !== "local_datascene" && !availableTargets.includes(targetId))) return;
+    if (requiresDisclosureAuthorization && !disclosureAuthorized) {
+      // Keep network disclosure fail-closed, but never leave an apparently mute
+      // Send control. Reveal the exact-turn authorization and retain the draft.
+      setOpen(true);
+      setError("Authorize this network turn in the Disclosure preview, then press Send again.");
+      return;
+    }
     setOpen(true);
     setDraft("");
     setError("");
@@ -620,6 +778,7 @@ export default function GlobalAssistantField({
       const result = await apiService.respondToAiToolsChat({
         turn_id: requestId,
         provider_id: modelId,
+        target_id: targetId,
         prompt,
         disclosure_authorized: requiresDisclosureAuthorization ? disclosureAuthorized : false,
         context: {
@@ -686,7 +845,12 @@ export default function GlobalAssistantField({
       <select
         aria-label="Assistant model"
         value={modelId}
-        onChange={(event) => setModelId(event.target.value)}
+        onChange={(event) => {
+          const providerId = event.target.value;
+          setModelId(providerId);
+          setTargetId(providerId);
+          setAvailableTargets(providerId === "local_datascene" ? ["local_datascene"] : []);
+        }}
         className="h-7 max-w-[9.5rem] rounded border border-slate-700 bg-black/30 px-1.5 text-[10px] text-slate-300 outline-none focus:border-cyan-600"
       >
         {providers.length ? providers.map((provider) => (
@@ -695,6 +859,16 @@ export default function GlobalAssistantField({
           </option>
         )) : <option value="local_datascene">Datascene local</option>}
       </select>
+      {availableTargets.length > 1 ? (
+        <select
+          aria-label="Assistant model or tool"
+          value={targetId}
+          onChange={(event) => setTargetId(event.target.value)}
+          className="h-7 max-w-[9.5rem] rounded border border-slate-700 bg-black/30 px-1.5 text-[10px] text-slate-300 outline-none focus:border-cyan-600"
+        >
+          {availableTargets.map((target) => <option key={target} value={target}>{target}</option>)}
+        </select>
+      ) : null}
       <input
         aria-label="Ask Datascene"
         value={draft}
@@ -706,10 +880,21 @@ export default function GlobalAssistantField({
       />
       <button
         type="button"
+        onClick={() => void attachCurrentTimeEvidence()}
+        disabled={!analysisId || evidenceLoading}
+        className="h-7 rounded border border-cyan-900/70 px-2 text-[10px] text-cyan-200 hover:bg-cyan-950/50 disabled:opacity-35"
+        aria-label="Attach mature evidence at the current source time"
+        title="Open the assistant and attach mature governed evidence at the current source time"
+      >
+        {evidenceLoading ? "…" : "Evidence"}
+      </button>
+      <button
+        type="button"
         onClick={() => void submit()}
-        disabled={!draft.trim() || loading || (requiresDisclosureAuthorization && !disclosureAuthorized)}
+        disabled={!draft.trim() || loading || (modelId !== "local_datascene" && !availableTargets.includes(targetId))}
         className="h-7 rounded border border-cyan-800/70 px-2 text-[10px] uppercase tracking-wide text-cyan-100 hover:bg-cyan-950/60 disabled:opacity-35"
         aria-label="Send to Datascene assistant"
+        title={requiresDisclosureAuthorization && !disclosureAuthorized ? "Review and authorize this network turn" : "Send to Datascene assistant"}
       >
         {loading ? "…" : "Send"}
       </button>
@@ -742,21 +927,23 @@ export default function GlobalAssistantField({
 
       {open ? (
         <aside className="fixed right-4 top-16 z-[12000] flex max-h-[min(38rem,calc(100vh-5rem))] w-[min(28rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-md border border-cyan-900/70 bg-[#101416] shadow-2xl shadow-black/80" aria-label="Datascene assistant conversation">
-          <div className="flex items-start justify-between gap-3 border-b border-cyan-950/70 px-3 py-2.5">
+          <div className="border-b border-cyan-950/70 px-3 py-2.5">
+            <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="text-xs font-medium text-slate-100">Datascene assistant</div>
               <div className="mt-0.5 truncate text-[9px] text-slate-500">
                 {analysisId ? `${analysisId} · ${formatPreciseSourceTime(cursor)}` : "No analysis selected"}
               </div>
             </div>
-            <div className="flex gap-1">
+              <button type="button" onClick={() => setOpen(false)} className="shrink-0 rounded px-2 py-1 text-[10px] text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close conversation">×</button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-900 pt-2">
               {analysisId ? <button type="button" onClick={() => setRecordOpen((value) => !value)} className="rounded px-2 py-1 text-[10px] text-emerald-400 hover:bg-white/5 hover:text-emerald-200" aria-expanded={recordOpen}>Analysis record</button> : null}
               {analysisId ? <button type="button" onClick={() => setTrafficOpen((value) => !value)} className="rounded px-2 py-1 text-[10px] text-cyan-400 hover:bg-white/5 hover:text-cyan-200" aria-expanded={trafficOpen}>Traffic{trafficRecord?.records.length ? ` · ${trafficRecord.records.length}` : ""}</button> : null}
               {analysisId ? <button type="button" onClick={() => setWorkflowReviewOpen((value) => !value)} className="rounded px-2 py-1 text-[10px] text-sky-400 hover:bg-white/5 hover:text-sky-200" aria-expanded={workflowReviewOpen}>Workflow review{workflowResults.length ? ` · ${workflowResults.length}` : ""}</button> : null}
               {analysisId ? <button type="button" onClick={() => setReviewOpen((value) => !value)} className="rounded px-2 py-1 text-[10px] text-violet-400 hover:bg-white/5 hover:text-violet-200" aria-expanded={reviewOpen}>Review cohorts{reviewRecord?.cohorts.length ? ` · ${reviewRecord.cohorts.length}` : ""}</button> : null}
               {messages.length ? <button type="button" onClick={clearThread} className="rounded px-2 py-1 text-[10px] text-slate-400 hover:bg-white/5 hover:text-white" title="Clear this local view. The analysis audit record is retained.">Clear view</button> : null}
               <button type="button" onClick={openSettings} className="rounded px-2 py-1 text-[10px] text-slate-400 hover:bg-white/5 hover:text-white">Settings</button>
-              <button type="button" onClick={() => setOpen(false)} className="rounded px-2 py-1 text-[10px] text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close conversation">Close</button>
             </div>
           </div>
           <div className="min-h-32 flex-1 space-y-3 overflow-y-auto p-3 text-[11px]">
@@ -770,8 +957,10 @@ export default function GlobalAssistantField({
                       : "Local processing · no network disclosure"}
                   </div>
                 </div>
-                <span className="rounded border border-slate-800 px-2 py-1 text-[9px] text-slate-500">{attachments.length + (analysisId ? 2 : 0)} context refs</span>
+                <span className="rounded border border-slate-800 px-2 py-1 text-[9px] text-slate-500">{attachments.length} evidence record{attachments.length === 1 ? "" : "s"}</span>
               </div>
+              {analysisId ? <button type="button" onClick={() => void attachCurrentTimeEvidence()} disabled={evidenceLoading} className="mt-2 rounded border border-cyan-800 px-2 py-1 text-[9px] text-cyan-200 hover:bg-cyan-950/40 disabled:opacity-40" data-vaa1-assistant-attach-current-evidence="true">{evidenceLoading ? "Resolving mature evidence…" : `Attach mature evidence at ${formatPreciseSourceTime(cursor)}`}</button> : null}
+              {evidenceStatus ? <div className="mt-1.5 text-[9px] leading-relaxed text-cyan-300" role="status">{evidenceStatus}</div> : null}
               {requiresDisclosureAuthorization ? (
                 <label className="mt-2 flex cursor-pointer items-start gap-2 border-t border-amber-900/30 pt-2 text-[9px] text-amber-200">
                   <input type="checkbox" checked={disclosureAuthorized} onChange={(event) => setDisclosureAuthorized(event.target.checked)} className="mt-0.5" />
@@ -965,7 +1154,7 @@ export default function GlobalAssistantField({
                 className="h-8 min-w-0 flex-1 rounded border border-slate-700 bg-black/30 px-2 text-[11px] text-slate-100 outline-none placeholder:text-slate-600 focus:border-cyan-600"
                 placeholder="Ask Datascene…"
               />
-              <button type="button" onClick={() => void submit()} disabled={!draft.trim() || loading || (requiresDisclosureAuthorization && !disclosureAuthorized)} className="rounded border border-cyan-800 px-3 text-[10px] text-cyan-100 disabled:opacity-35">Send</button>
+              <button type="button" onClick={() => void submit()} disabled={!draft.trim() || loading || (modelId !== "local_datascene" && !availableTargets.includes(targetId))} title={requiresDisclosureAuthorization && !disclosureAuthorized ? "Authorize this network turn above before sending" : "Send to Datascene assistant"} className="rounded border border-cyan-800 px-3 text-[10px] text-cyan-100 disabled:opacity-35">Send</button>
             </div>
           </div>
         </aside>

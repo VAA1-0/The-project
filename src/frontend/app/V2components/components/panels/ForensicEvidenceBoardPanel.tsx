@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { API_CONFIG } from "@/lib/config";
 import { activeProjectScopeId } from "@/lib/active-project-scope";
 import { eventBus } from "@/lib/golden-layout-lib/eventBus";
@@ -38,7 +38,41 @@ type CandidateFilter = "all" | "coordinates" | "eligible" | "admitted" | "audio"
 type EvidenceScope = "all" | "characters" | "objects" | "audio";
 const VISUAL_MODALITIES = new Set(["video", "image", "object", "pose", "gesture", "face", "scene", "graphics", "narrative_agent"]);
 const CANDIDATE_PAGE_SIZE = 30;
-const FORENSIC_REQUEST_TIMEOUT_MS = 60_000;
+const FORENSIC_REQUEST_TIMEOUT_MS = 180_000;
+const RUNTIME_SESSION_KEY = "datascene.session";
+const RUNTIME_SESSION_SCOPE_KEY = "datascene.session.scope";
+type CandidateHydration = { candidates: Candidate[]; summary: { total: number; eligible: number; admitted: number; missing_visual_coordinates: number } };
+const candidateHydrationCache = new Map<string, CandidateHydration>();
+const inflightForensicRequests = new Map<string, Promise<unknown>>();
+
+function readScopedRuntimeSession(scope: string): string {
+  try {
+    return sessionStorage.getItem(RUNTIME_SESSION_SCOPE_KEY) === scope
+      ? sessionStorage.getItem(RUNTIME_SESSION_KEY) || ""
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function storeScopedRuntimeSession(token: string, scope: string): void {
+  try {
+    sessionStorage.setItem(RUNTIME_SESSION_KEY, token);
+    sessionStorage.setItem(RUNTIME_SESSION_SCOPE_KEY, scope);
+  } catch {
+    // Storage can be unavailable in hardened browser profiles. The in-memory
+    // React state remains sufficient for the current governed session.
+  }
+}
+
+function clearScopedRuntimeSession(): void {
+  try {
+    sessionStorage.removeItem(RUNTIME_SESSION_KEY);
+    sessionStorage.removeItem(RUNTIME_SESSION_SCOPE_KEY);
+  } catch {
+    // Treat unavailable storage as already cleared.
+  }
+}
 
 async function forensicFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   const controller = new AbortController();
@@ -46,16 +80,21 @@ async function forensicFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   try {
     return await fetch(input, { ...init, signal: controller.signal });
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("The Datascene analysis service did not respond within 60 seconds.");
+    if (controller.signal.aborted) throw new Error("The Datascene analysis service did not respond within 180 seconds.");
     throw error;
   } finally {
     window.clearTimeout(timeout);
   }
 }
 
-function PanelDropdown({ title, meta, children, initiallyOpen = false }: { title: string; meta?: string | number; children: ReactNode; initiallyOpen?: boolean }) {
-  const [expanded, setExpanded] = useState(initiallyOpen);
-  return <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)} className="mb-3 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-3 font-semibold text-slate-200 hover:bg-white/[.03]"><span>{title}</span><span className="flex items-center gap-3 text-[10px] font-normal text-slate-500">{meta !== undefined && <span>{meta}</span>}<span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span></span></summary><div className="border-t border-white/10">{children}</div></details>;
+function PanelDropdown({ title, meta, children, initiallyOpen = false, onExpandedChange }: { title: string; meta?: string | number; children: ReactNode; initiallyOpen?: boolean; onExpandedChange?: (expanded: boolean) => void }) {
+  const displayTitle = ({
+    "Behavioral lens": "Behavioral Forensics",
+    "Communications lens": "Communications Forensics",
+    "Media lens": "Media Forensics",
+  } as Record<string, string>)[title] || title;
+  const [expanded, setExpanded] = useState(initiallyOpen || title === "Behavioral lens");
+  return <details open={expanded} onToggle={event => { const next = event.currentTarget.open; setExpanded(next); onExpandedChange?.(next); }} className="mb-3 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-3 font-semibold text-slate-200 hover:bg-white/[.03]"><span>{displayTitle}</span><span className="flex items-center gap-3 text-[10px] font-normal text-slate-500">{meta !== undefined && <span aria-live="polite">{meta}</span>}<span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span></span></summary><div className="border-t border-white/10">{children}</div></details>;
 }
 
 function formatMediaValue(value: unknown, unit?: string) {
@@ -165,8 +204,18 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
   const [perspectiveRationale, setPerspectiveRationale] = useState("");
   const [coordinateRecoveryId, setCoordinateRecoveryId] = useState("");
   const [message, setMessage] = useState("");
-  const [sessionToken, setSessionToken] = useState(() => typeof window === "undefined" ? "" : sessionStorage.getItem("datascene.session") || "");
+  const sessionScope = `${projectId}:${workspaceId}`;
+  const [sessionToken, setSessionToken] = useState(() => {
+    if (typeof window === "undefined") return "";
+    // Runtime sessions are project/workspace capabilities, not application-wide
+    // login tokens. Never reuse one after the governed project scope changes.
+    return readScopedRuntimeSession(sessionScope);
+  });
   const [hydrationState, setHydrationState] = useState<"starting" | "loading" | "ready" | "error">("starting");
+  const [candidateHydrationState, setCandidateHydrationState] = useState<"deferred" | "loading" | "ready" | "error">("deferred");
+  const [sharedEvidenceExpanded, setSharedEvidenceExpanded] = useState(false);
+  const recoveryAttempts = useRef(0);
+  const loadGeneration = useRef(0);
   const [candidateFilter, setCandidateFilter] = useState<CandidateFilter>("visual");
   const [candidateSearch, setCandidateSearch] = useState("");
   const [candidatePage, setCandidatePage] = useState(0);
@@ -185,6 +234,64 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     return subscribeSourceTime(activeAnalysisId, time => setActiveSourceTime(time));
   }, [activeAnalysisId]);
   useEffect(() => {
+    const attachCurrent = (payload?: { analysisId?: string; sourceTime?: number; sourceRevision?: string }) => {
+      const sourceTime = Number(payload?.sourceTime);
+      if (payload?.analysisId !== activeAnalysisId || !Number.isFinite(sourceTime)) return;
+      const overlaps = (start: number, end: number) => sourceTime >= start - 0.25 && sourceTime <= end + 0.25;
+      const candidateRows = candidates.filter((row) => {
+        const start = Number(row.temporal_scope?.start_seconds ?? row.temporal_scope?.start);
+        const end = Number(row.temporal_scope?.end_seconds ?? row.temporal_scope?.end ?? start);
+        const mature = row.maturity_state === "confirmed" || row.eligibility === "admitted" || row.authority === "explicit_user_confirmation";
+        return mature && Number.isFinite(start) && Number.isFinite(end) && overlaps(start, end);
+      }).slice(0, 8);
+      const behavioralRows = (behavioralLens?.profile.behavioral.timeline || []).filter((row) =>
+        row.maturity === "mature_confirmed" && overlaps(row.source_interval.start, row.source_interval.end),
+      ).slice(0, Math.max(0, 8 - candidateRows.length));
+      candidateRows.forEach((row) => {
+        const start = Number(row.temporal_scope?.start_seconds ?? row.temporal_scope?.start ?? sourceTime);
+        const end = Number(row.temporal_scope?.end_seconds ?? row.temporal_scope?.end ?? start);
+        eventBus.emit("assistantContextAttachment", {
+          ref: `evidence:${row.id}`,
+          label: row.label || row.id,
+          kind: "evidence",
+          content: JSON.stringify(row),
+          analysisId: activeAnalysisId,
+          startSeconds: start,
+          endSeconds: end,
+          sourceRevision: payload?.sourceRevision,
+          sourcePanel: "ForensicEvidenceBoard",
+          claimId: row.id,
+          claimType: row.modality,
+          tracebackRecordIds: [row.canonical_ref?.record_id || row.id],
+          evidenceAuthority: row.authority || row.maturity_state || "governed_evidence",
+        });
+      });
+      behavioralRows.forEach((row) => eventBus.emit("assistantContextAttachment", {
+        ref: `evidence:${row.record_id}`,
+        label: row.label,
+        kind: "evidence",
+        content: JSON.stringify(row),
+        analysisId: activeAnalysisId,
+        startSeconds: row.source_interval.start,
+        endSeconds: row.source_interval.end,
+        sourceRevision: payload?.sourceRevision,
+        sourcePanel: "BehavioralForensics",
+        claimId: row.record_id,
+        claimType: row.family,
+        tracebackRecordIds: row.traceback_refs,
+        evidenceAuthority: row.authority,
+      }));
+      if (!candidateRows.length && !behavioralRows.length) setMessage(`No mature governed evidence overlaps ${formatSourceClock(sourceTime)}. Open a source record and use Ask Datascene about this.`);
+    };
+    eventBus.on("assistantCurrentTimeEvidenceRequested", attachCurrent);
+    return () => eventBus.off("assistantCurrentTimeEvidenceRequested", attachCurrent);
+  }, [activeAnalysisId, behavioralLens, candidates]);
+  useEffect(() => {
+    if (sessionToken && readScopedRuntimeSession(sessionScope) !== sessionToken) {
+      clearScopedRuntimeSession();
+      setSessionToken("");
+      return;
+    }
     if (sessionToken || !projectId) return;
     let active = true;
     const establish = async () => {
@@ -193,43 +300,141 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
         const response = await forensicFetch(`${API_CONFIG.BASE_URL}/api/auth/local/runtime-session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, workspace_id: workspaceId }) });
         const body = await response.json();
         if (!response.ok || !body.session_token) throw new Error(body.detail || "The local program session could not be established.");
-        if (active) { sessionStorage.setItem("datascene.session", body.session_token); setSessionToken(body.session_token); }
+        if (active) {
+          storeScopedRuntimeSession(body.session_token, sessionScope);
+          setSessionToken(body.session_token);
+        }
       } catch (error) { if (active) { setHydrationState("error"); setMessage(`${String(error)} Restart the Datascene analysis service if it is still running an earlier build.`); } }
     };
     void establish();
     return () => { active = false; };
-  }, [projectId, sessionToken, workspaceId]);
+  }, [projectId, sessionScope, sessionToken, workspaceId]);
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
-    const response = await forensicFetch(`${API_CONFIG.BASE_URL}${path}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}`, ...(init.headers || {}) } });
-    const body = await response.json().catch(() => ({})); if (!response.ok) { const error = new Error(body.detail || `Request failed (${response.status})`) as Error & { status?: number }; error.status = response.status; throw error; } return body;
-  }, [sessionToken]);
+    const execute = async () => {
+      const response = await forensicFetch(`${API_CONFIG.BASE_URL}${path}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}`, ...(init.headers || {}) } });
+      const body = await response.json().catch(() => ({})); if (!response.ok) { const error = new Error(body.detail || `Request failed (${response.status})`) as Error & { status?: number }; error.status = response.status; throw error; } return body;
+    };
+    if ((init.method || "GET").toUpperCase() !== "GET") return execute();
+    const key = `${sessionScope}:${path}`;
+    const existing = inflightForensicRequests.get(key);
+    if (existing) return existing;
+    const pending = execute().finally(() => { if (inflightForensicRequests.get(key) === pending) inflightForensicRequests.delete(key); });
+    inflightForensicRequests.set(key, pending);
+    return pending;
+  }, [sessionScope, sessionToken]);
   const load = useCallback(async () => {
     if (!activeAnalysisId || !projectId || !sessionToken) return;
+    const generation = ++loadGeneration.current;
+    const isCurrent = () => generation === loadGeneration.current;
     setHydrationState("loading");
     const scope = `project_id=${encodeURIComponent(projectId)}&workspace_id=${encodeURIComponent(workspaceId)}`;
     setMediaLensState("loading");
     setCommunicationLensState("loading");
     setBehavioralLensState("loading");
-    try { const [boardValue, candidateValue] = await Promise.all([request(`/api/forensic-board/${activeAnalysisId}?${scope}`), request(`/api/forensic-board/${activeAnalysisId}/master-schema-candidates?${scope}`)]); setBoard(boardValue); setCandidates(candidateValue.candidates || []); setSummary(candidateValue.summary); setMessage(""); setHydrationState("ready"); }
+    let persistedLenses: { behavioral?: BehavioralLens; communication?: CommunicationLens; media?: MediaLens } = {};
+    try {
+      // Hydrate the compact board and persisted lens receipts first. Candidate
+      // expansion is intentionally second so a large Master Schema cannot hold
+      // all three primary lenses behind its processing time.
+      const boardValue = await request(`/api/forensic-board/${activeAnalysisId}?${scope}`);
+      if (!isCurrent()) return;
+      persistedLenses = boardValue.persisted_lenses || {};
+      setBoard(boardValue);
+      if (persistedLenses.behavioral?.profile?.behavioral) {
+        setBehavioralLens(persistedLenses.behavioral);
+        setBehavioralLensState("ready");
+        // A subscriber must not be able to turn a successfully hydrated lens
+        // into an unavailable one.
+        try { eventBus.emit("behavioralForensicProfileChanged", { videoId: activeAnalysisId, profile: persistedLenses.behavioral.profile.behavioral }); } catch { /* projection remains available */ }
+      }
+      if (persistedLenses.communication?.profile?.communication) {
+        setCommunicationLens(persistedLenses.communication);
+        setCommunicationLensState("ready");
+      }
+      if (persistedLenses.media?.profile?.media) {
+        setMediaLens(persistedLenses.media);
+        setMediaLensState("ready");
+      }
+      setMessage("");
+      setHydrationState("ready");
+      recoveryAttempts.current = 0;
+    }
     catch (error) {
+      if (!isCurrent()) return;
       setMediaLensState("unavailable"); setCommunicationLensState("unavailable"); setBehavioralLensState("unavailable");
-      if ((error as Error & { status?: number }).status === 401) { sessionStorage.removeItem("datascene.session"); setSessionToken(""); setMessage("Refreshing the local program session…"); setHydrationState("loading"); return; }
+      if ((error as Error & { status?: number }).status === 401) {
+        clearScopedRuntimeSession();
+        setSessionToken("");
+        setMessage("Refreshing the local program session…");
+        setHydrationState("loading");
+        return;
+      }
       setMessage(String(error)); setHydrationState("error"); return;
     }
     // These lens hydrations persist governed projection receipts into the same
     // analysis record. Run them in authority order to avoid competing writes:
     // mature behavioral data first, communication second, optional media last.
-    await request(`/api/forensic-board/${activeAnalysisId}/lenses/behavioral?${scope}`)
-      .then(value => { setBehavioralLens(value); eventBus.emit("behavioralForensicProfileChanged", { videoId: activeAnalysisId, profile: value.profile.behavioral }); setBehavioralLensState("ready"); })
-      .catch(() => { setBehavioralLens(null); setBehavioralLensState("unavailable"); });
-    await request(`/api/forensic-board/${activeAnalysisId}/lenses/communication?${scope}`)
-      .then(value => { setCommunicationLens(value); setCommunicationLensState("ready"); })
-      .catch(() => { setCommunicationLens(null); setCommunicationLensState("unavailable"); });
-    await request(`/api/forensic-board/${activeAnalysisId}/lenses/media?${scope}`)
-      .then(value => { setMediaLens(value); setMediaLensState("ready"); })
-      .catch(() => { setMediaLens(null); setMediaLensState("unavailable"); });
+    if (!persistedLenses.behavioral) {
+      await request(`/api/forensic-board/${activeAnalysisId}/lenses/behavioral?${scope}`)
+        .then(value => { if (!isCurrent()) return; setBehavioralLens(value); try { eventBus.emit("behavioralForensicProfileChanged", { videoId: activeAnalysisId, profile: value.profile.behavioral }); } catch { /* projection remains available */ } setBehavioralLensState("ready"); })
+        .catch(error => { if (isCurrent()) { setBehavioralLensState("unavailable"); setMessage(`Behavioral Forensics: ${String(error)}`); } });
+    }
+    if (!persistedLenses.communication) {
+      await request(`/api/forensic-board/${activeAnalysisId}/lenses/communication?${scope}`)
+        .then(value => { if (!isCurrent()) return; setCommunicationLens(value); setCommunicationLensState("ready"); })
+        .catch(error => { if (isCurrent()) { setCommunicationLensState("unavailable"); setMessage(`Communications Forensics: ${String(error)}`); } });
+    }
+    if (!persistedLenses.media) {
+      await request(`/api/forensic-board/${activeAnalysisId}/lenses/media?${scope}`)
+        .then(value => { if (!isCurrent()) return; setMediaLens(value); setMediaLensState("ready"); })
+        .catch(error => { if (isCurrent()) { setMediaLensState("unavailable"); setMessage(`Media Forensics: ${String(error)}`); } });
+    }
   }, [activeAnalysisId, projectId, workspaceId, sessionToken, request]);
+  const loadCandidates = useCallback(async () => {
+    if (!activeAnalysisId || !projectId || !sessionToken || !board) return;
+    const cacheKey = `${projectId}:${workspaceId}:${activeAnalysisId}:${board.revision}`;
+    const cached = candidateHydrationCache.get(cacheKey);
+    if (cached) {
+      setCandidates(cached.candidates);
+      setSummary(cached.summary);
+      setCandidateHydrationState("ready");
+      return;
+    }
+    setCandidateHydrationState("loading");
+    const scope = `project_id=${encodeURIComponent(projectId)}&workspace_id=${encodeURIComponent(workspaceId)}`;
+    try {
+      const value = await request(`/api/forensic-board/${activeAnalysisId}/master-schema-candidates?${scope}`);
+      const hydrated = { candidates: value.candidates || [], summary: value.summary } as CandidateHydration;
+      candidateHydrationCache.set(cacheKey, hydrated);
+      setCandidates(hydrated.candidates);
+      setSummary(hydrated.summary);
+      setCandidateHydrationState("ready");
+    } catch (error) {
+      setCandidateHydrationState("error");
+      setMessage(`Shared evidence candidates: ${String(error)}`);
+    }
+  }, [activeAnalysisId, board, projectId, request, sessionToken, workspaceId]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+  useEffect(() => { if (sharedEvidenceExpanded) void loadCandidates(); }, [loadCandidates, sharedEvidenceExpanded]);
+  useEffect(() => {
+    loadGeneration.current += 1;
+    recoveryAttempts.current = 0;
+    setBoard(null);
+    setCandidates([]);
+    setMediaLens(null);
+    setCommunicationLens(null);
+    setBehavioralLens(null);
+    setCandidateHydrationState("deferred");
+    setSharedEvidenceExpanded(false);
+    setHydrationState(activeAnalysisId ? "starting" : "error");
+  }, [activeAnalysisId]);
+  useEffect(() => {
+    if (hydrationState !== "error" || recoveryAttempts.current >= 3) return;
+    const delay = [2000, 5000, 10000][recoveryAttempts.current] || 10000;
+    recoveryAttempts.current += 1;
+    const timer = window.setTimeout(() => void load(), delay);
+    return () => window.clearTimeout(timer);
+  }, [hydrationState, load]);
 
   useEffect(() => {
     const handler = async (payload?: { videoId?: string; time?: number; normalizedRegion?: { x: number; y: number; w: number; h: number } }) => {
@@ -413,14 +618,23 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
   const communicationLensSection = <PanelDropdown title="Communications lens" meta={communicationLensState === "ready" ? communicationLens?.status : communicationLensState}><section data-forensic-communication-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Communicational Forensics</div><h3 className="mt-1 font-semibold">Communicational Profile</h3><p className="mt-1 text-slate-400">Arguments, pragmatic functions, discourse, SFL, narrative and multimodal communication.</p></div><span className="text-slate-400">{communicationLensState === "ready" ? communicationLens?.status : communicationLensState}</span></div>{communicationLens && <CommunicationProfileView profile={communicationLens.profile.communication} knownCharacters={knownCharacters} onSeek={seconds => publishSourceTime(activeAnalysisId, seconds)} onSavePresenter={saveCommunicationPresenter} onSaveAttributes={saveCommunicationAttributes} />}{communicationLensState === "unavailable" && <div className="p-4 text-slate-400">The Communicational Profile is unavailable. Existing Board evidence remains unchanged.</div>}</section></PanelDropdown>;
 
   return <div data-vaa1-forensic-evidence-board="true" className="h-full overflow-auto bg-[#101113] p-4 text-xs text-slate-200">
-    {timelineView}
+    <header className="mb-4 rounded border border-violet-400/20 bg-violet-950/10 p-4">
+      <div className="text-[10px] uppercase tracking-[.2em] text-violet-300">Forensics analysis</div>
+      <h2 className="mt-1 text-lg font-semibold text-slate-100">Operational forensic lenses</h2>
+      <p className="mt-1 text-slate-400">Inspect measured evidence through three independent local lenses. External assistant availability does not control forensic hydration. Shared evidence expands only when opened.</p>
+    </header>
     {behavioralLensSection}
-    {mediaLensSection}
     {communicationLensSection}
+    {mediaLensSection}
+    <PanelDropdown title="Shared evidence and review tools" onExpandedChange={setSharedEvidenceExpanded} meta={candidateHydrationState === "ready" ? `${summary.total} candidates` : candidateHydrationState === "deferred" ? "open to load" : candidateHydrationState}>
+    <div className="p-3">
+    {timelineView}
     <PanelDropdown title="Evidence Board overview" meta={hydrationState === "ready" ? "hydrated" : hydrationState === "error" ? "load failed" : "loading"}>
     <div className="p-3">
-    <header className="mb-4 border-b border-cyan-400/20 pb-3"><div className="flex items-center justify-between gap-3"><div><div className="text-[10px] uppercase tracking-[.18em] text-cyan-300">Forensic package / shared evidence</div><h2 className="mt-2 text-lg font-semibold">Evidence Board</h2></div><span className={`rounded px-2 py-1 text-[10px] uppercase ${hydrationState === "ready" ? "bg-emerald-400/10 text-emerald-200" : hydrationState === "error" ? "bg-rose-400/10 text-rose-200" : "bg-cyan-400/10 text-cyan-200"}`}>{hydrationState === "ready" ? "hydrated" : hydrationState === "error" ? "load failed" : "loading evidence"}</span></div><p className="mt-1 text-slate-400">Canonical evidence remains in its source artifact. This board stores governed references, claims and review decisions.</p></header>
-    <div className="mb-4 grid grid-cols-4 gap-2"><button className={`rounded border bg-black/20 p-3 text-left hover:border-cyan-400/50 ${candidateFilter === "admitted" ? "border-cyan-300" : "border-white/10"}`} onClick={() => navigateCandidateView("admitted")}><div className="text-slate-500">Board evidence · open</div><div className="mt-1 text-lg text-cyan-100">{board?.evidence.length ?? "—"}</div></button><button className="rounded border border-white/10 bg-black/20 p-3 text-left hover:border-cyan-400/50" onClick={navigateClaims}><div className="text-slate-500">Claims · open</div><div className="mt-1 text-lg text-cyan-100">{board?.claims.length ?? "—"}</div></button><button className={`rounded border bg-black/20 p-3 text-left hover:border-cyan-400/50 ${candidateFilter === "visual" ? "border-cyan-300" : "border-white/10"}`} onClick={() => navigateCandidateView("visual")}><div className="text-slate-500">Visual candidates · open</div><div className="mt-1 text-lg text-cyan-100">{hydrationState === "ready" ? visualCandidateCount : "—"}</div></button><button className={`rounded border bg-black/20 p-3 text-left hover:border-amber-300/60 ${candidateFilter === "coordinates" ? "border-amber-300" : "border-white/10"}`} onClick={() => navigateCandidateView("coordinates")}><div className="text-slate-500">Coordinates needed · open</div><div className="mt-1 text-lg text-amber-200">{hydrationState === "ready" ? summary.missing_visual_coordinates : "—"}</div></button></div>
+    <header className="mb-4 border-b border-cyan-400/20 pb-3"><div className="flex items-center justify-between gap-3"><div><div className="text-[10px] uppercase tracking-[.18em] text-cyan-300">Forensic package / shared evidence</div><h2 className="mt-2 text-lg font-semibold">Evidence Board</h2></div><div className="flex items-center gap-2"><span className={`rounded px-2 py-1 text-[10px] uppercase ${hydrationState === "ready" ? "bg-emerald-400/10 text-emerald-200" : hydrationState === "error" ? "bg-rose-400/10 text-rose-200" : "bg-cyan-400/10 text-cyan-200"}`}>{hydrationState === "ready" ? "hydrated" : hydrationState === "error" ? "load failed" : "loading evidence"}</span>{hydrationState === "error" && <button className="rounded border border-cyan-400/40 px-2 py-1 text-cyan-100" onClick={() => { recoveryAttempts.current = 0; void load(); }}>Retry</button>}</div></div><p className="mt-1 text-slate-400">Canonical evidence remains in its source artifact. This board stores governed references, claims and review decisions.</p></header>
+    <div className="mb-4 grid grid-cols-4 gap-2"><button className={`rounded border bg-black/20 p-3 text-left hover:border-cyan-400/50 ${candidateFilter === "admitted" ? "border-cyan-300" : "border-white/10"}`} onClick={() => navigateCandidateView("admitted")}><div className="text-slate-500">Board evidence · open</div><div className="mt-1 text-lg text-cyan-100">{board?.evidence.length ?? "—"}</div></button><button className="rounded border border-white/10 bg-black/20 p-3 text-left hover:border-cyan-400/50" onClick={navigateClaims}><div className="text-slate-500">Claims · open</div><div className="mt-1 text-lg text-cyan-100">{board?.claims.length ?? "—"}</div></button><button className={`rounded border bg-black/20 p-3 text-left hover:border-cyan-400/50 ${candidateFilter === "visual" ? "border-cyan-300" : "border-white/10"}`} onClick={() => navigateCandidateView("visual")}><div className="text-slate-500">Visual candidates · open</div><div className="mt-1 text-lg text-cyan-100">{candidateHydrationState === "ready" ? visualCandidateCount : "—"}</div></button><button className={`rounded border bg-black/20 p-3 text-left hover:border-amber-300/60 ${candidateFilter === "coordinates" ? "border-amber-300" : "border-white/10"}`} onClick={() => navigateCandidateView("coordinates")}><div className="text-slate-500">Coordinates needed · open</div><div className="mt-1 text-lg text-amber-200">{candidateHydrationState === "ready" ? summary.missing_visual_coordinates : "—"}</div></button></div>
+    {candidateHydrationState === "loading" && <div className="mb-3 rounded border border-cyan-400/20 bg-cyan-950/10 p-3 text-cyan-100">Loading shared candidates in the background. The forensic lenses remain usable.</div>}
+    {candidateHydrationState === "error" && <button className="mb-3 rounded border border-cyan-400/40 px-3 py-2 text-cyan-100" onClick={() => void loadCandidates()}>Retry shared evidence</button>}
     {summary.missing_visual_coordinates > 0 && <div className="flex items-center justify-between gap-3 rounded border border-amber-400/30 bg-amber-400/5 p-3 text-amber-100"><span>{summary.missing_visual_coordinates} visual candidates need source coordinates.</span><button className="rounded bg-amber-300 px-3 py-2 font-semibold text-black" onClick={() => { const first = candidates.find(row => row.eligibility === "missing_visual_coordinates"); if (first) recoverCoordinates(first); }}>Add coordinates now</button></div>}
     </div>
     </PanelDropdown>
@@ -432,5 +646,7 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     <PanelDropdown title="Create evidence-linked claim"><section className="p-3"><textarea className="min-h-20 w-full bg-black/30 p-2" value={statement} onChange={event => setStatement(event.target.value)} placeholder="Bounded analytical claim" /><div className="mt-2 grid grid-cols-4 gap-2">{([['person', ['', 'first_person', 'second_person', 'third_person']], ['scale', ['', 'micro', 'meso', 'macro']], ['orientation', ['', 'intrinsic', 'social']], ['expression', ['', 'implicit', 'explicit']]] as const).map(([dimension, values]) => <label key={dimension} className="text-slate-400">{dimension}<select className="mt-1 w-full bg-black/30 p-2 text-slate-200" value={perspectives[dimension]} onChange={event => setPerspectives(current => ({ ...current, [dimension]: event.target.value }))}>{values.map(value => <option key={value} value={value}>{value ? value.replaceAll('_', ' ') : 'unassigned'}</option>)}</select></label>)}</div>{(perspectives.orientation === 'intrinsic' || perspectives.expression === 'implicit') && <textarea className="mt-2 w-full bg-black/30 p-2" value={perspectiveRationale} onChange={event => setPerspectiveRationale(event.target.value)} placeholder="Required rationale for intrinsic or implicit assignment" />}<div className="mt-2 flex flex-wrap gap-2">{(board?.evidence || []).map(row => <label key={row.id} className="rounded border border-white/10 p-2"><input type="checkbox" checked={selectedEvidence.includes(row.id)} onChange={() => setSelectedEvidence(current => current.includes(row.id) ? current.filter(item => item !== row.id) : [...current, row.id])} /> <span className="ml-1">{row.label || row.id}</span></label>)}</div><button disabled={!statement.trim() || !selectedEvidence.length || ((perspectives.orientation === 'intrinsic' || perspectives.expression === 'implicit') && !perspectiveRationale.trim())} className="mt-3 rounded bg-cyan-700 px-3 py-2 disabled:opacity-30" onClick={createClaim}>Create candidate claim</button></section></PanelDropdown>
     <PanelDropdown title="Claims and decisions"><section data-forensic-claims="true" className="scroll-mt-4">{(board?.claims || []).map(claim => <div key={claim.id} className="border-b border-white/10 p-3"><div className="flex justify-between gap-3"><div><div className="text-sm text-slate-100">{claim.statement}</div><div className="mt-1 text-slate-500">{claim.evidence_refs.length} evidence refs · {claim.maturity_state}{claim.created_by_analyst_id ? ` · ${claim.created_by_analyst_id}` : ""}</div></div><div className="flex gap-1">{(["confirm", "contest", "reject"] as const).filter(action => claim.maturity_state !== ({ confirm: "confirmed", contest: "contested", reject: "rejected" }[action])).map(action => <button key={action} className="rounded border border-white/15 px-2" onClick={() => decide(claim.id, action)}>{action}</button>)}</div></div><div className="mt-2 flex flex-wrap gap-2">{claim.evidence_refs.map(ref => { const evidence = boardEvidenceById.get(ref); return <button key={ref} className="rounded border border-cyan-400/20 bg-cyan-950/10 px-2 py-1 text-cyan-100" onClick={() => evidence && focusSource(evidence)}>{evidence?.label || ref}</button>; })}</div>{claim.perspective_profile && <div className="mt-2 flex flex-wrap gap-1">{Object.entries(claim.perspective_profile).map(([dimension, assignment]) => <span key={dimension} className="rounded bg-white/5 px-2 py-1 text-slate-300">{dimension}: {assignment.value || "unassigned"}</span>)}</div>}{claim.active_decision_id && <details className="mt-2 text-slate-400"><summary className="cursor-pointer">Decision traceback</summary><code className="mt-1 block break-all">{claim.active_decision_id}</code></details>}</div>)}{!(board?.claims || []).length && <div className="p-4 text-slate-500">No claims yet. Add evidence to the Board, write a bounded claim, assign only justified perspectives, and save it for review.</div>}</section></PanelDropdown>
     {message && <PanelDropdown title="Panel notices"><pre className="whitespace-pre-wrap p-3 text-rose-200">{message}</pre></PanelDropdown>}
+    </div>
+    </PanelDropdown>
   </div>;
 }

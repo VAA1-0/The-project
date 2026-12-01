@@ -435,6 +435,7 @@ def execute_assistant_response(
     context: Mapping[str, Any],
     disclosure_authorized: bool = False,
     correlation_id: str = "",
+    target_id: str = "",
 ) -> dict[str, Any]:
     """Invoke a ready provider through a fail-closed source-evidence boundary.
 
@@ -470,6 +471,7 @@ def execute_assistant_response(
             external_result = execute_provider(
                 provider_id, prompt=question, evidence=resolved_records,
                 correlation_id=_text(correlation_id) or response_id,
+                target_id=_text(target_id),
             )
     if external_result is not None:
         answer = str(external_result["answer"])
@@ -510,7 +512,7 @@ def execute_assistant_response(
     response = build_assistant_response(
         response_id=response_id,
         scope=scope,
-        model_id=provider_id,
+        model_id=_text(target_id) or provider_id,
         answer=answer,
         context_ref=context_ref,
         evidence_refs=evidence,

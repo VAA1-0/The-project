@@ -4586,7 +4586,7 @@ class ApiService {
     schema: string;
     providers: AiToolsProviderProfile[];
   }> {
-    const response = await fetch(`${this.baseURL}/api/ai-tools/providers`);
+    const response = await fetch(`${this.baseURL}/api/ai-tools/providers`, { cache: "no-store" });
     if (!response.ok) {
       throw new Error((await response.text()) || "AI Tools provider readiness unavailable");
     }
@@ -4624,6 +4624,7 @@ class ApiService {
   async respondToAiToolsChat(request: {
     turn_id?: string;
     provider_id: string;
+    target_id?: string;
     prompt: string;
     disclosure_authorized?: boolean;
     context: {
@@ -4643,6 +4644,23 @@ class ApiService {
     if (!response.ok) {
       throw new Error((await response.text()) || "Datascene assistant response unavailable");
     }
+    return response.json();
+  }
+
+  async getAiToolsEvidenceAtTime(
+    analysisId: string,
+    sourceTime: number,
+    projectId: string,
+    sourceRevision?: string,
+  ): Promise<{ schema: string; analysis_id: string; source_time: number; record_count: number; records: Array<Record<string, unknown>> }> {
+    const query = new URLSearchParams({ source_time: String(sourceTime) });
+    if (projectId) query.set("project_id", projectId);
+    if (sourceRevision) query.set("source_revision", sourceRevision);
+    const response = await fetch(
+      `${this.baseURL}/api/ai-tools/evidence-at-time/${encodeURIComponent(analysisId)}?${query.toString()}`,
+      { cache: "no-store" },
+    );
+    if (!response.ok) throw new Error((await response.text()) || "Mature evidence could not be resolved");
     return response.json();
   }
 

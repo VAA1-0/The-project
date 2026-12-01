@@ -50,10 +50,12 @@ def _approved_endpoint(value: str) -> str:
 
 
 def provider_config(provider_id: str) -> ProviderConfig | None:
+    from src.backend.security.provider_registry import provider_configuration, resolve_secret
+    stored = provider_configuration(provider_id)
     if provider_id == "external_api":
-        endpoint, secret, model = (_env("DATASCENE_EXTERNAL_API_BASE_URL"), _env("DATASCENE_EXTERNAL_API_KEY"), _env("DATASCENE_EXTERNAL_API_MODEL"))
+        endpoint, secret, model = (str(stored.get("endpoint") or _env("DATASCENE_EXTERNAL_API_BASE_URL")), resolve_secret(provider_id) or _env("DATASCENE_EXTERNAL_API_KEY"), str(stored.get("target") or _env("DATASCENE_EXTERNAL_API_MODEL")))
     elif provider_id == "mcp_client":
-        endpoint, secret, model = (_env("DATASCENE_MCP_HTTP_URL"), _env("DATASCENE_MCP_AUTH_TOKEN"), _env("DATASCENE_MCP_TOOL_NAME"))
+        endpoint, secret, model = (str(stored.get("endpoint") or _env("DATASCENE_MCP_HTTP_URL")), resolve_secret(provider_id) or _env("DATASCENE_MCP_AUTH_TOKEN"), str(stored.get("target") or _env("DATASCENE_MCP_TOOL_NAME")))
     else:
         return None
     if not endpoint or not model or (provider_id == "external_api" and not secret):
@@ -109,27 +111,34 @@ def discover_capabilities(provider_id: str) -> dict[str, Any]:
 
 
 def execute_provider(
-    provider_id: str, *, prompt: str, evidence: Sequence[Mapping[str, Any]], correlation_id: str
+    provider_id: str, *, prompt: str, evidence: Sequence[Mapping[str, Any]], correlation_id: str,
+    target_id: str = "",
 ) -> dict[str, Any]:
     config = provider_config(provider_id)
     if config is None:
         raise ProviderAdapterError("provider is not configured")
+    selected_target = str(target_id or config.model_or_tool).strip()
+    if selected_target != config.model_or_tool:
+        capabilities = discover_capabilities(provider_id)
+        advertised = capabilities.get("models") if provider_id == "external_api" else capabilities.get("tools")
+        if selected_target not in (advertised or []):
+            raise ProviderAdapterError("selected model or tool is not advertised by the configured provider")
     bounded_evidence = [{"ref": str(item.get("ref") or ""), "content": str(item.get("content") or "")[:4000]} for item in evidence[:20]]
     if provider_id == "external_api":
-        payload = {"model": config.model_or_tool, "messages": [{"role": "system", "content": "Use only the supplied governed evidence. State missing support explicitly."}, {"role": "user", "content": json.dumps({"question": prompt, "evidence": bounded_evidence}, ensure_ascii=False)}]}
+        payload = {"model": selected_target, "messages": [{"role": "system", "content": "Use only the supplied governed evidence. State missing support explicitly."}, {"role": "user", "content": json.dumps({"question": prompt, "evidence": bounded_evidence}, ensure_ascii=False)}]}
         response, duration = _request_json(config, url=f"{config.endpoint}/chat/completions", payload=payload)
         choices = response.get("choices") or []
         answer = str(((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
         usage = response.get("usage") if isinstance(response.get("usage"), Mapping) else {}
-        model = str(response.get("model") or config.model_or_tool)
+        model = str(response.get("model") or selected_target)
     else:
-        payload = {"jsonrpc": "2.0", "id": correlation_id, "method": "tools/call", "params": {"name": config.model_or_tool, "arguments": {"prompt": prompt, "evidence": bounded_evidence}}}
+        payload = {"jsonrpc": "2.0", "id": correlation_id, "method": "tools/call", "params": {"name": selected_target, "arguments": {"prompt": prompt, "evidence": bounded_evidence}}}
         response, duration = _request_json(config, url=config.endpoint, payload=payload)
         if response.get("error"):
             raise ProviderAdapterError("MCP provider returned a tool error")
         content = (response.get("result") or {}).get("content") or []
         answer = "\n".join(str(item.get("text") or "") for item in content if isinstance(item, Mapping) and item.get("type") == "text").strip()
-        usage, model = {}, config.model_or_tool
+        usage, model = {}, selected_target
     if not answer:
         raise ProviderAdapterError("provider returned no usable text content")
     prompt_tokens, completion_tokens = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)

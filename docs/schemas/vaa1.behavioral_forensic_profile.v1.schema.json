@@ -10,9 +10,21 @@
     "profile_version": {"const": "1.0.0"},
     "analysis_id": {"type": "string", "minLength": 1},
     "status": {"enum": ["completed", "partial", "not_available"]},
+    "summary": {
+      "type": "object",
+      "required": ["available_fields", "measurement_count", "source_timed", "spatially_anchored", "candidate_only", "mature_confirmed"],
+      "properties": {
+        "available_fields": {"type": "integer", "minimum": 0},
+        "measurement_count": {"type": "integer", "minimum": 0},
+        "source_timed": {"type": "integer", "minimum": 0},
+        "spatially_anchored": {"type": "integer", "minimum": 0},
+        "candidate_only": {"type": "integer", "minimum": 0},
+        "mature_confirmed": {"type": "integer", "minimum": 0}
+      }
+    },
     "availability": {
       "type": "object",
-      "required": ["body_movement", "human_pose", "line_of_sight", "gesture_action", "interaction", "lip_activity"],
+      "required": ["narrative_agent_presence", "body_movement", "human_pose", "line_of_sight", "gesture_action", "interaction", "lip_activity"],
       "additionalProperties": {"enum": ["measured", "unsupported_or_not_measured"]}
     },
     "families": {"type": "object"},
@@ -26,13 +38,32 @@
       "required": ["record_id", "family", "label", "source_interval", "authority", "maturity", "traceback_refs"],
       "properties": {
         "record_id": {"type": "string", "minLength": 1},
-        "family": {"enum": ["body_movement", "human_pose", "line_of_sight", "gesture_action", "interaction", "lip_activity"]},
+        "family": {"enum": ["narrative_agent_presence", "body_movement", "human_pose", "line_of_sight", "gesture_action", "interaction", "lip_activity"]},
+        "label": {"type": "string", "minLength": 1},
         "source_interval": {
           "type": "object",
           "required": ["start", "end"],
           "properties": {"start": {"type": "number", "minimum": 0}, "end": {"type": "number", "minimum": 0}}
         },
-        "maturity": {"type": "string"},
+        "subject_ref": {"type": "string"},
+        "bbox": {
+          "type": "object",
+          "required": ["x", "y", "w", "h"],
+          "properties": {
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "w": {"type": "number", "minimum": 0},
+            "h": {"type": "number", "minimum": 0}
+          }
+        },
+        "keypoints": {"type": "array", "items": {"type": "object"}},
+        "origin": {"type": "object"},
+        "direction": {"type": "object"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "authority": {"type": "string", "minLength": 1},
+        "maturity": {"enum": ["mature_confirmed", "confirmed", "candidate_only"]},
+        "qualification": {"type": "string"},
+        "spatially_renderable": {"type": "boolean"},
         "traceback_refs": {"type": "array", "items": {"type": "string"}}
       }
     }

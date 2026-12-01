@@ -89,7 +89,7 @@ backend_health_ok() {
 
 backend_matching_route_ok() {
   curl -fsS "http://$BACKEND_HOST:$BACKEND_PORT/openapi.json" 2>/dev/null \
-    | grep -q "/api/analysis/{analysis_id}/proliferation/match"
+    | grep -F "/api/analysis/{analysis_id}/proliferation/match" >/dev/null
 }
 
 frontend_ok() {
