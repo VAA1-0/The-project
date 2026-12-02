@@ -1,0 +1,2871 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://datascene.org/schemas/forensic-lens-pack/1.0/topic-analysis/0.1.1/schema.json",
+  "title": "Datascene Communications Forensics — Topic Analysis Lens 0.1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "lens",
+    "analysis_id",
+    "investigation_id",
+    "corpus_id",
+    "corpus_version_id",
+    "active_segmentation_id",
+    "source_refs",
+    "pointers",
+    "segmentations",
+    "units",
+    "runs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1.1"
+    },
+    "lens": {
+      "const": "communication"
+    },
+    "analysis_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "investigation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "corpus_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "corpus_version_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "active_segmentation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source_ref"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "pointers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence_pointer"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "segmentations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/segmentation"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unit"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/run"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "unit_links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unit_link"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "boundary_candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/boundary_candidate"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/coverage"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "excerpts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/excerpt"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "lexical_observations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/lexical_observation"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "topic_candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/topic_candidate"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/topic"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "occurrences": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/occurrence"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "aggregates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/aggregate"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/transition"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "decision_receipts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/decision_receipt"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "citation_reviews": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/citation_review"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    }
+  },
+  "description": "Standalone companion payload for Forensic Lens Pack 1.0. References existing canonical sources, speakers, scenes, evidence, claims and receipts through adapters. The schema URI is proposed. See x-datascene for runtime checks and analyst workflow.",
+  "$defs": {
+    "source_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "asset_version_id",
+        "source_type"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "asset_version_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_type": {
+          "enum": [
+            "video",
+            "audio",
+            "image",
+            "text",
+            "multimodal"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language_tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "translation_of_source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "translation_kind": {
+          "enum": [
+            "original",
+            "human_translation",
+            "machine_translation",
+            "unknown"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "media_uri": {
+          "type": "string",
+          "format": "uri"
+        }
+      }
+    },
+    "text_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text_representation_id",
+        "text_version_id",
+        "start_char",
+        "end_char"
+      ],
+      "properties": {
+        "text_representation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text_version_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_char": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_char": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "paragraph_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segment_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Zero-based half-open Unicode code point offsets in the exact versioned text representation. Page is one-based."
+    },
+    "evidence_pointer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source_id",
+        "source_version_id",
+        "modality"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_version_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modality": {
+          "enum": [
+            "text",
+            "transcript",
+            "ocr",
+            "scene",
+            "metadata",
+            "audio",
+            "video"
+          ]
+        },
+        "text_range": {
+          "$ref": "#/$defs/text_range"
+        },
+        "span": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "start_ms",
+            "end_ms",
+            "timebase"
+          ],
+          "properties": {
+            "start_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "timebase": {
+              "enum": [
+                "source",
+                "canonical"
+              ]
+            }
+          }
+        },
+        "frame_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "region_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "speaker_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "utterance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scene_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ocr_detection_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "master_evidence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_hash": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Traceback projection. Each selector resolves against the pinned source version. Cross-asset alignments use multiple pointers.",
+      "anyOf": [
+        {
+          "required": [
+            "text_range"
+          ]
+        },
+        {
+          "required": [
+            "span"
+          ]
+        },
+        {
+          "required": [
+            "frame_ids"
+          ]
+        },
+        {
+          "required": [
+            "utterance_id"
+          ]
+        },
+        {
+          "required": [
+            "scene_id"
+          ]
+        },
+        {
+          "required": [
+            "ocr_detection_id"
+          ]
+        },
+        {
+          "required": [
+            "master_evidence_id"
+          ]
+        }
+      ]
+    },
+    "segmentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "supersedes_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Immutable revision of the unit and boundary layer. A published analysis resolves unit membership within this revision."
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "segmentation_id",
+        "kind",
+        "pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segmentation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "contribution",
+            "encounter",
+            "scene",
+            "narrative_episode",
+            "speaker_turn",
+            "paragraph",
+            "sentence",
+            "window"
+          ]
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sequence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "canonical_entity_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "participant_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "recorded_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "date_note": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "unit_link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "from_unit_id",
+        "to_unit_id",
+        "relation",
+        "pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from_unit_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to_unit_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "relation": {
+          "enum": [
+            "part_of",
+            "overlaps",
+            "precedes",
+            "resumes",
+            "reframes"
+          ]
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "boundary_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "segmentation_id",
+        "unit_kind",
+        "cue",
+        "rationale",
+        "left_pointer_ids",
+        "right_pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segmentation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit_kind": {
+          "enum": [
+            "contribution",
+            "encounter",
+            "scene",
+            "narrative_episode",
+            "speaker_turn",
+            "paragraph",
+            "sentence",
+            "window"
+          ]
+        },
+        "cue": {
+          "enum": [
+            "title_or_credits",
+            "timestamp_reset",
+            "header",
+            "scene_cut",
+            "speaker_change",
+            "lexical_shift",
+            "communicative_purpose_shift",
+            "narrated_time_shift",
+            "agency_or_stakes_shift",
+            "editorial_marker",
+            "other"
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "left_pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "right_pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "proposed_cut_pointer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uncalibrated_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "segmentation_id",
+        "status",
+        "producer_id",
+        "producer_version",
+        "method",
+        "created_at",
+        "input_pointer_ids",
+        "configuration_hash",
+        "configuration"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segmentation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "partial",
+            "abstained",
+            "unavailable"
+          ]
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "producer_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "enum": [
+            "deterministic",
+            "analyst"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "input_pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configuration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unit_kind",
+            "tokenizer_version",
+            "normalization",
+            "language_tags",
+            "modality_overlap_policy"
+          ],
+          "properties": {
+            "unit_kind": {
+              "enum": [
+                "contribution",
+                "encounter",
+                "scene",
+                "narrative_episode",
+                "speaker_turn",
+                "paragraph",
+                "sentence",
+                "window"
+              ]
+            },
+            "tokenizer_version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "normalization": {
+              "enum": [
+                "surface",
+                "casefold",
+                "lemma"
+              ]
+            },
+            "language_tags": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "modality_overlap_policy": {
+              "enum": [
+                "keep_separate",
+                "deduplicate_aligned"
+              ]
+            },
+            "resource_version_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "thresholds": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "value": {
+                    "type": "number"
+                  }
+                }
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "pos_profile_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "scene_card_rule_version_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "window_size": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "parent_lens_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "upstream_run_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "partial",
+                  "abstained",
+                  "unavailable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "limitations": {
+                "minItems": 1
+              }
+            },
+            "required": [
+              "limitations"
+            ]
+          }
+        }
+      ]
+    },
+    "excerpt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pointer_ids",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "kind": {
+          "enum": [
+            "verbatim",
+            "translated",
+            "paraphrase"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "focus_pointer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "left_context_pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "right_context_pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "language_tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "translator_or_editor_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Keyword-in-context uses a focus selector and optional adjacent context. Translations and paraphrases retain their source anchors."
+    },
+    "lexical_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "unit_id",
+        "form",
+        "normalized_form",
+        "pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "form": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normalized_form": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "excerpt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pos": {
+          "type": "string",
+          "minLength": 1
+        },
+        "speaker_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language_tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "duplicate_group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Measured term or phrase occurrence. Aligned subtitle, OCR and transcript copies can share a duplicate group."
+    },
+    "topic_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "label",
+        "method",
+        "pointer_ids",
+        "lexical_observation_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "enum": [
+            "term_distinctiveness",
+            "phrase_frequency",
+            "cooccurrence",
+            "scene_card_rule",
+            "rule_based"
+          ]
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "lexical_observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "rule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "upstream_evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "lexical_observation_ids": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "lexical_observation_ids"
+          ]
+        },
+        {
+          "properties": {
+            "upstream_evidence_ids": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "upstream_evidence_ids"
+          ]
+        }
+      ]
+    },
+    "topic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "definition",
+        "inclusion_criteria",
+        "decision_receipt_id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inclusion_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exclusion_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "candidate_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "ontology_concept_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "supersedes_topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "description": "Analyst-confirmed codebook entry. Rename and merge create successor records. Topic confirmation does not confer occurrence confirmation."
+    },
+    "occurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "unit_ids",
+        "pointer_ids",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "status": {
+          "enum": [
+            "candidate",
+            "confirmed",
+            "excluded",
+            "deferred"
+          ]
+        },
+        "candidate_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "topic_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "excerpt_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "speaker_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "narrative_agent_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true,
+          "description": "Explicit Datascene Narrative Agent references. These do not inherit from speaker labels or audiovisual similarity."
+        },
+        "scene_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "lexical_observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "supersedes_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "communicative_act_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "description": "A source-located topic assignment. Speaker associations inherit the authority of the linked speaker attribution. Character associations inherit the authority of a governed speaker-to-character, appearance-to-character, or explicit narrative-entity attribution.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "candidate"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "candidate_id"
+            ],
+            "not": {
+              "required": [
+                "topic_id"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "confirmed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "topic_id",
+              "decision_receipt_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "excluded",
+                  "deferred"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "decision_receipt_id"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "candidate_id"
+                ]
+              },
+              {
+                "required": [
+                  "topic_id"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "unit_ids",
+        "modality",
+        "status",
+        "pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "modality": {
+          "enum": [
+            "text",
+            "transcript",
+            "ocr"
+          ]
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable",
+            "unobservable"
+          ]
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language_tag": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "partial",
+                  "unavailable",
+                  "unobservable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ]
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "coverage_ids",
+        "metric",
+        "included_unit_ids",
+        "counting_basis",
+        "raw_count",
+        "denominator",
+        "lexical_observation_ids",
+        "occurrence_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coverage_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "metric": {
+          "enum": [
+            "term_frequency",
+            "topic_frequency",
+            "dispersion",
+            "speaker_topic",
+            "narrative_agent_topic",
+            "scene_topic",
+            "cooccurrence",
+            "time_distribution"
+          ]
+        },
+        "included_unit_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "counting_basis": {
+          "enum": [
+            "occurrence",
+            "distinct_unit"
+          ]
+        },
+        "raw_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "denominator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "unit",
+            "pointer_ids"
+          ],
+          "properties": {
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unit": {
+              "enum": [
+                "tokens",
+                "turns",
+                "units",
+                "milliseconds"
+              ]
+            },
+            "pointer_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "lexical_observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "occurrence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "normalized": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "scale"
+          ],
+          "properties": {
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "scale": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "topic_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "candidate_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "speaker_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "narrative_agent_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Datascene Narrative Agent reference. It must not be populated from speaker_id or similarity alone."
+        },
+        "scene_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "time_bin_pointer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cooccurrence_unit_kind": {
+          "enum": [
+            "contribution",
+            "encounter",
+            "scene",
+            "narrative_episode",
+            "speaker_turn",
+            "paragraph",
+            "sentence",
+            "window"
+          ]
+        },
+        "occurrence_status": {
+          "enum": [
+            "candidate",
+            "confirmed"
+          ]
+        },
+        "zero_count_rationale": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Counters, including zero, are scoped to declared coverage. Normalized value equals raw count divided by denominator times scale.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "raw_count": {
+                "minimum": 1
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "properties": {
+                  "lexical_observation_ids": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "occurrence_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "raw_count": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "zero_count_rationale"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "normalized"
+            ]
+          },
+          "then": {
+            "properties": {
+              "denominator": {
+                "properties": {
+                  "value": {
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "metric": {
+                "const": "speaker_topic"
+              }
+            },
+            "required": [
+              "metric"
+            ]
+          },
+          "then": {
+            "required": [
+              "speaker_id",
+              "topic_ids"
+            ],
+            "properties": {
+              "topic_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "metric": {
+                "const": "narrative_agent_topic"
+              }
+            },
+            "required": [
+              "metric"
+            ]
+          },
+          "then": {
+            "required": [
+              "narrative_agent_id",
+              "topic_ids"
+            ],
+            "properties": {
+              "topic_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "metric": {
+                "const": "scene_topic"
+              }
+            },
+            "required": [
+              "metric"
+            ]
+          },
+          "then": {
+            "required": [
+              "scene_id",
+              "topic_ids"
+            ],
+            "properties": {
+              "topic_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "from_occurrence_id",
+        "to_occurrence_id",
+        "sequence_id",
+        "relation",
+        "pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from_occurrence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to_occurrence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "relation": {
+          "enum": [
+            "shift",
+            "continuation",
+            "return",
+            "boundary_crossing"
+          ]
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "intervening_unit_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "finding_link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointer_ids",
+        "relation"
+      ],
+      "properties": {
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "relation": {
+          "enum": [
+            "supports",
+            "contradicts",
+            "qualifies",
+            "contextualizes"
+          ]
+        },
+        "occurrence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "evidence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "independence_group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "question",
+        "kind",
+        "statement",
+        "rationale",
+        "scope_unit_ids",
+        "epistemic_status",
+        "links",
+        "analyst_id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "descriptive_pattern",
+            "significance",
+            "anecdote",
+            "comparison"
+          ]
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope_unit_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "epistemic_status": {
+          "enum": [
+            "observed",
+            "measured",
+            "reported",
+            "inferred",
+            "interpreted"
+          ]
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding_link"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "contains": {
+            "properties": {
+              "relation": {
+                "const": "supports"
+              }
+            }
+          }
+        },
+        "analyst_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "excerpt_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "aggregate_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "alternative_reading": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "forensic_claim_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      }
+    },
+    "decision_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "analyst_id",
+        "created_at",
+        "action",
+        "target_ids",
+        "result_ids",
+        "rationale",
+        "pointer_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "analyst_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "action": {
+          "enum": [
+            "confirm",
+            "reject",
+            "rename",
+            "merge",
+            "split",
+            "move",
+            "join",
+            "reassign",
+            "defer",
+            "rollback"
+          ]
+        },
+        "target_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "result_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pointer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "prior_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reverts_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "rollback"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reverts_receipt_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "confirm",
+                  "rename",
+                  "merge",
+                  "split",
+                  "move",
+                  "join",
+                  "reassign",
+                  "rollback"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "citation_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "original_pointer_id",
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "original_pointer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "needs_review",
+            "resolved",
+            "unresolvable"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "replacement_pointer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision_receipt_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "resolved"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "replacement_pointer_id",
+              "decision_receipt_id"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "x-datascene": {
+    "parent_schema": "https://datascene.org/schemas/forensic-lens-pack/1.0/investigation.schema.json",
+    "integration": "Link this payload through the parent investigation export_refs and use lens=communication in the parent lens run. Map lexical records to measurement evidence and reviewed findings to communication claims with the original pointers. Use an adapter for text ranges and keep the full companion locator available to Traceback. Resolve canonical IDs through Master Schema. Social Schema consumes reviewed episodes, linked acts and confirmed occurrences. Agenda ownership and avoidance remain separately argued claims.",
+    "analyst_workflow": [
+      "Review source editions and imported contributions.",
+      "Inspect boundary cues and correct segmentation.",
+      "Compare coverage, topics, transitions and excerpts.",
+      "Confirm codebook entries and individual occurrences.",
+      "Cite passages and counterexamples in findings."
+    ],
+    "runtime_validation": [
+      "Enforce unique local IDs across record collections and unique (source_id, asset_version_id) pairs. Resolve each named ID against its target collection or canonical authority. Exact references to source versions must survive export and reopen.",
+      "Validate nonempty ordered half-open ranges against source bounds and representation versions. Validate selector alignment and quoted text against the source. Keep translated or paraphrased excerpts labelled and traceable.",
+      "Validate a same-revision acyclic part_of graph and unique sequence index per indexed sequence. Runs, units, coverage and aggregates must agree on segmentation revision and corpus scope. Validate transition direction within its declared sequence and distinguish boundary crossings from within-unit shifts.",
+      "Treat corrections and receipts as append-only. Check actor authority, target/result types and chronological acyclic lineage. Where concurrent edits conflict, require revision matching before publishing. Machine reruns preserve analyst decisions. Rollback creates a new revision. Publish recomputed views against the active segmentation and preserve historical views, anchors and receipts.",
+      "Resolve candidate, topic and occurrence decisions independently. Disallow promoted items without a matching analyst receipt. Ambiguously remapped citations retain the original anchor and enter citation review.",
+      "Recompute all measures from versioned run inputs and record memberships. Use the specified numerator/counting basis and denominator, matching modality, unit and coverage. Co-occurrence uses its declared window or unit. Candidate and confirmed statistics use distinct occurrence sets. Zero means no match observed within stated coverage. Unavailable inputs cannot establish absence. Apply duplicate-group policy to aligned OCR/transcript copies.",
+      "For speaker-topic, Narrative Agent-topic and scene-topic aggregates, require the corresponding governed reference and topic membership. Resolve speaker, Narrative Agent and scene references through Master Schema. Never infer a Narrative Agent reference from a speaker label, display name or voice similarity.",
+      "Validate method-specific configuration, normalization resources and their versions. Preserve run limitations, dependency ancestry and independence groups. Publish significance as a source-linked analytical claim and preserve the distinction between an uttered assertion and verified fact."
+    ]
+  },
+  "examples": [
+    {
+      "schema_version": "0.1.1",
+      "lens": "communication",
+      "analysis_id": "example-analysis",
+      "investigation_id": "example-investigation",
+      "corpus_id": "example-corpus",
+      "corpus_version_id": "corpus-v1",
+      "active_segmentation_id": "seg1",
+      "source_refs": [
+        {
+          "source_id": "src1",
+          "asset_version_id": "v1",
+          "source_type": "text",
+          "language_tag": "en",
+          "title": "Invented two-work compilation for validation"
+        }
+      ],
+      "segmentations": [
+        {
+          "id": "seg1",
+          "run_id": "run1"
+        }
+      ],
+      "pointers": [
+        {
+          "id": "p1",
+          "source_id": "src1",
+          "source_version_id": "v1",
+          "modality": "transcript",
+          "text_range": {
+            "text_representation_id": "transcript",
+            "text_version_id": "v1",
+            "start_char": 0,
+            "end_char": 29
+          }
+        },
+        {
+          "id": "p2",
+          "source_id": "src1",
+          "source_version_id": "v1",
+          "modality": "transcript",
+          "text_range": {
+            "text_representation_id": "transcript",
+            "text_version_id": "v1",
+            "start_char": 30,
+            "end_char": 60
+          }
+        }
+      ],
+      "units": [
+        {
+          "id": "u1",
+          "kind": "contribution",
+          "segmentation_id": "seg1",
+          "pointer_ids": [
+            "p1"
+          ],
+          "sequence_index": 0,
+          "sequence_id": "seq1"
+        },
+        {
+          "id": "u2",
+          "kind": "contribution",
+          "segmentation_id": "seg1",
+          "pointer_ids": [
+            "p2"
+          ],
+          "sequence_index": 1,
+          "sequence_id": "seq1"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run1",
+          "segmentation_id": "seg1",
+          "status": "completed",
+          "producer_id": "example-rules",
+          "producer_version": "1",
+          "method": "deterministic",
+          "created_at": "2026-12-01T12:00:00Z",
+          "input_pointer_ids": [
+            "p1",
+            "p2"
+          ],
+          "configuration_hash": "example-hash",
+          "configuration": {
+            "unit_kind": "contribution",
+            "tokenizer_version": "example-1",
+            "normalization": "casefold",
+            "language_tags": [
+              "en"
+            ],
+            "modality_overlap_policy": "keep_separate"
+          }
+        }
+      ],
+      "excerpts": [
+        {
+          "id": "x1",
+          "pointer_ids": [
+            "p1"
+          ],
+          "kind": "verbatim",
+          "text": "A short film about a station."
+        },
+        {
+          "id": "x2",
+          "pointer_ids": [
+            "p2"
+          ],
+          "kind": "verbatim",
+          "text": "A second film about a station."
+        }
+      ],
+      "lexical_observations": [
+        {
+          "id": "lex1",
+          "run_id": "run1",
+          "unit_id": "u1",
+          "form": "station",
+          "normalized_form": "station",
+          "pointer_ids": [
+            "p1"
+          ]
+        },
+        {
+          "id": "lex2",
+          "run_id": "run1",
+          "unit_id": "u2",
+          "form": "station",
+          "normalized_form": "station",
+          "pointer_ids": [
+            "p2"
+          ]
+        }
+      ],
+      "topic_candidates": [
+        {
+          "id": "cand1",
+          "run_id": "run1",
+          "label": "Railway station",
+          "method": "phrase_frequency",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ],
+          "lexical_observation_ids": [
+            "lex1",
+            "lex2"
+          ]
+        }
+      ],
+      "boundary_candidates": [
+        {
+          "id": "cut1",
+          "run_id": "run1",
+          "segmentation_id": "seg1",
+          "unit_kind": "contribution",
+          "cue": "editorial_marker",
+          "left_pointer_ids": [
+            "p1"
+          ],
+          "right_pointer_ids": [
+            "p2"
+          ],
+          "rationale": "Opening descriptions identify successive works."
+        }
+      ],
+      "occurrences": [
+        {
+          "id": "o1",
+          "run_id": "run1",
+          "unit_ids": [
+            "u1"
+          ],
+          "pointer_ids": [
+            "p1"
+          ],
+          "status": "candidate",
+          "candidate_id": "cand1",
+          "excerpt_ids": [
+            "x1"
+          ]
+        },
+        {
+          "id": "o2",
+          "run_id": "run1",
+          "unit_ids": [
+            "u2"
+          ],
+          "pointer_ids": [
+            "p2"
+          ],
+          "status": "candidate",
+          "candidate_id": "cand1",
+          "excerpt_ids": [
+            "x2"
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "t1",
+          "run_id": "run1",
+          "sequence_id": "seq1",
+          "from_occurrence_id": "o1",
+          "to_occurrence_id": "o2",
+          "relation": "boundary_crossing",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ]
+        }
+      ],
+      "coverage": [
+        {
+          "id": "cov1",
+          "run_id": "run1",
+          "unit_ids": [
+            "u1",
+            "u2"
+          ],
+          "modality": "transcript",
+          "status": "complete",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ]
+        }
+      ],
+      "aggregates": [
+        {
+          "id": "agg1",
+          "run_id": "run1",
+          "coverage_ids": [
+            "cov1"
+          ],
+          "metric": "dispersion",
+          "included_unit_ids": [
+            "u1",
+            "u2"
+          ],
+          "counting_basis": "distinct_unit",
+          "raw_count": 2,
+          "denominator": {
+            "value": 2,
+            "unit": "units",
+            "pointer_ids": [
+              "p1",
+              "p2"
+            ]
+          },
+          "normalized": {
+            "value": 100,
+            "scale": 100
+          },
+          "lexical_observation_ids": [],
+          "occurrence_ids": [
+            "o1",
+            "o2"
+          ],
+          "occurrence_status": "candidate",
+          "candidate_ids": [
+            "cand1"
+          ]
+        }
+      ]
+    },
+    {
+      "schema_version": "0.1.1",
+      "lens": "communication",
+      "analysis_id": "example-analysis",
+      "investigation_id": "example-investigation",
+      "corpus_id": "example-corpus",
+      "corpus_version_id": "corpus-v1",
+      "active_segmentation_id": "seg1",
+      "source_refs": [
+        {
+          "source_id": "src1",
+          "asset_version_id": "v1",
+          "source_type": "text",
+          "language_tag": "en",
+          "title": "Invented diplomatic dialogue for validation"
+        }
+      ],
+      "segmentations": [
+        {
+          "id": "seg1",
+          "run_id": "run1"
+        }
+      ],
+      "pointers": [
+        {
+          "id": "p1",
+          "source_id": "src1",
+          "source_version_id": "v1",
+          "modality": "transcript",
+          "text_range": {
+            "text_representation_id": "transcript",
+            "text_version_id": "v1",
+            "start_char": 0,
+            "end_char": 29
+          },
+          "speaker_id": "speaker1"
+        },
+        {
+          "id": "p2",
+          "source_id": "src1",
+          "source_version_id": "v1",
+          "modality": "transcript",
+          "text_range": {
+            "text_representation_id": "transcript",
+            "text_version_id": "v1",
+            "start_char": 30,
+            "end_char": 82
+          },
+          "speaker_id": "speaker2"
+        }
+      ],
+      "units": [
+        {
+          "id": "u1",
+          "kind": "narrative_episode",
+          "segmentation_id": "seg1",
+          "pointer_ids": [
+            "p1"
+          ],
+          "sequence_index": 0,
+          "sequence_id": "seq1"
+        },
+        {
+          "id": "u2",
+          "kind": "narrative_episode",
+          "segmentation_id": "seg1",
+          "pointer_ids": [
+            "p2"
+          ],
+          "sequence_index": 1,
+          "sequence_id": "seq1"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run1",
+          "segmentation_id": "seg1",
+          "status": "completed",
+          "producer_id": "example-rules",
+          "producer_version": "1",
+          "method": "deterministic",
+          "created_at": "2026-12-01T12:00:00Z",
+          "input_pointer_ids": [
+            "p1",
+            "p2"
+          ],
+          "configuration_hash": "example-hash",
+          "configuration": {
+            "unit_kind": "narrative_episode",
+            "tokenizer_version": "example-1",
+            "normalization": "casefold",
+            "language_tags": [
+              "en"
+            ],
+            "modality_overlap_policy": "keep_separate"
+          }
+        }
+      ],
+      "excerpts": [
+        {
+          "id": "x1",
+          "pointer_ids": [
+            "p1"
+          ],
+          "kind": "verbatim",
+          "text": "Can we discuss the timetable?"
+        },
+        {
+          "id": "x2",
+          "pointer_ids": [
+            "p2"
+          ],
+          "kind": "verbatim",
+          "text": "First we need to agree on what the timetable covers."
+        }
+      ],
+      "lexical_observations": [
+        {
+          "id": "lex1",
+          "run_id": "run1",
+          "unit_id": "u1",
+          "form": "timetable",
+          "normalized_form": "timetable",
+          "pointer_ids": [
+            "p1"
+          ]
+        },
+        {
+          "id": "lex2",
+          "run_id": "run1",
+          "unit_id": "u2",
+          "form": "timetable",
+          "normalized_form": "timetable",
+          "pointer_ids": [
+            "p2"
+          ]
+        }
+      ],
+      "topic_candidates": [
+        {
+          "id": "cand1",
+          "run_id": "run1",
+          "label": "Timetable",
+          "method": "phrase_frequency",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ],
+          "lexical_observation_ids": [
+            "lex1",
+            "lex2"
+          ]
+        }
+      ],
+      "boundary_candidates": [
+        {
+          "id": "cut1",
+          "run_id": "run1",
+          "segmentation_id": "seg1",
+          "unit_kind": "narrative_episode",
+          "cue": "communicative_purpose_shift",
+          "left_pointer_ids": [
+            "p1"
+          ],
+          "right_pointer_ids": [
+            "p2"
+          ],
+          "rationale": "Reply shifts to defining scope."
+        }
+      ],
+      "decision_receipts": [
+        {
+          "id": "d1",
+          "analyst_id": "analyst1",
+          "created_at": "2026-12-01T12:01:00Z",
+          "action": "confirm",
+          "target_ids": [
+            "cand1"
+          ],
+          "result_ids": [
+            "topic1"
+          ],
+          "rationale": "Both turns concern scheduling.",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ]
+        },
+        {
+          "id": "d2",
+          "analyst_id": "analyst1",
+          "created_at": "2026-12-01T12:02:00Z",
+          "action": "confirm",
+          "target_ids": [
+            "cand1"
+          ],
+          "result_ids": [
+            "o1",
+            "o2"
+          ],
+          "rationale": "Reviewed both topic assignments.",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ]
+        }
+      ],
+      "topics": [
+        {
+          "id": "topic1",
+          "label": "Scheduling",
+          "definition": "Discussion of the proposed timetable.",
+          "inclusion_criteria": [
+            "A proposal or reply about the timetable."
+          ],
+          "candidate_ids": [
+            "cand1"
+          ],
+          "decision_receipt_id": "d1"
+        }
+      ],
+      "findings": [
+        {
+          "id": "finding1",
+          "question": "How does the reply handle the timetable proposal?",
+          "kind": "significance",
+          "statement": "The reply makes agreement on scope a precondition for scheduling.",
+          "rationale": "The reply explicitly places agreement on scope first.",
+          "scope_unit_ids": [
+            "u1",
+            "u2"
+          ],
+          "epistemic_status": "interpreted",
+          "analyst_id": "analyst1",
+          "excerpt_ids": [
+            "x1",
+            "x2"
+          ],
+          "links": [
+            {
+              "pointer_ids": [
+                "p1"
+              ],
+              "relation": "contextualizes",
+              "occurrence_ids": [
+                "o1"
+              ]
+            },
+            {
+              "pointer_ids": [
+                "p2"
+              ],
+              "relation": "supports",
+              "occurrence_ids": [
+                "o2"
+              ]
+            }
+          ]
+        }
+      ],
+      "occurrences": [
+        {
+          "id": "o1",
+          "run_id": "run1",
+          "unit_ids": [
+            "u1"
+          ],
+          "pointer_ids": [
+            "p1"
+          ],
+          "status": "confirmed",
+          "candidate_id": "cand1",
+          "excerpt_ids": [
+            "x1"
+          ],
+          "topic_id": "topic1",
+          "decision_receipt_id": "d2",
+          "speaker_ids": [
+            "speaker1"
+          ]
+        },
+        {
+          "id": "o2",
+          "run_id": "run1",
+          "unit_ids": [
+            "u2"
+          ],
+          "pointer_ids": [
+            "p2"
+          ],
+          "status": "confirmed",
+          "candidate_id": "cand1",
+          "excerpt_ids": [
+            "x2"
+          ],
+          "topic_id": "topic1",
+          "decision_receipt_id": "d2",
+          "speaker_ids": [
+            "speaker2"
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "t1",
+          "run_id": "run1",
+          "sequence_id": "seq1",
+          "from_occurrence_id": "o1",
+          "to_occurrence_id": "o2",
+          "relation": "continuation",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ]
+        }
+      ],
+      "coverage": [
+        {
+          "id": "cov1",
+          "run_id": "run1",
+          "unit_ids": [
+            "u1",
+            "u2"
+          ],
+          "modality": "transcript",
+          "status": "complete",
+          "pointer_ids": [
+            "p1",
+            "p2"
+          ]
+        }
+      ],
+      "aggregates": [
+        {
+          "id": "agg1",
+          "run_id": "run1",
+          "coverage_ids": [
+            "cov1"
+          ],
+          "metric": "dispersion",
+          "included_unit_ids": [
+            "u1",
+            "u2"
+          ],
+          "counting_basis": "distinct_unit",
+          "raw_count": 2,
+          "denominator": {
+            "value": 2,
+            "unit": "units",
+            "pointer_ids": [
+              "p1",
+              "p2"
+            ]
+          },
+          "normalized": {
+            "value": 100,
+            "scale": 100
+          },
+          "lexical_observation_ids": [],
+          "occurrence_ids": [
+            "o1",
+            "o2"
+          ],
+          "occurrence_status": "confirmed",
+          "topic_ids": [
+            "topic1"
+          ]
+        }
+      ]
+    }
+  ]
+}

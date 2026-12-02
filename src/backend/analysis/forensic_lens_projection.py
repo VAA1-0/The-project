@@ -649,20 +649,62 @@ def _communication_units(artifacts: Mapping[str, Any]) -> list[Dict[str, Any]]:
         for unit in units:
             unit["text_resolution"] = _resolve_reviewed_text(artifacts, unit)
             unit["text"] = unit["text_resolution"]["text"]
-        units.sort(key=_communication_unit_sort_key)
-        return units
-    transcript = artifacts.get("transcript") if isinstance(artifacts.get("transcript"), Mapping) else {}
-    segments = transcript.get("segments") if isinstance(transcript.get("segments"), list) else []
-    units = [{
-        "utterance_id": f"transcript:utterance:{index}",
-        "speaker_id": row.get("speaker") or "UNKNOWN",
-        "text": row.get("text"),
-        "time_interval": {"start_ms": int(float(row.get("start") or 0) * 1000), "end_ms": int(float(row.get("end") or row.get("start") or 0) * 1000)},
-        "interpretation_support": {"epistemic_status": "reported", "review_state": "candidate", "may_auto_confirm": False},
-    } for index, row in enumerate(segments) if isinstance(row, Mapping) and str(row.get("text") or "").strip()]
-    for unit in units:
-        unit["text_resolution"] = _resolve_reviewed_text(artifacts, unit)
-        unit["text"] = unit["text_resolution"]["text"]
+    else:
+        transcript = artifacts.get("transcript") if isinstance(artifacts.get("transcript"), Mapping) else {}
+        segments = transcript.get("segments") if isinstance(transcript.get("segments"), list) else []
+        units = [{
+            "utterance_id": f"transcript:utterance:{index}",
+            "speaker_id": row.get("speaker") or "UNKNOWN",
+            "narrative_agent_ids": [str(value) for value in row.get("narrative_agent_ids", []) if str(value).strip()] if isinstance(row.get("narrative_agent_ids"), list) else [],
+            "text": row.get("text"),
+            "time_interval": {"start_ms": int(float(row.get("start") or 0) * 1000), "end_ms": int(float(row.get("end") or row.get("start") or 0) * 1000)},
+            "interpretation_support": {"epistemic_status": "reported", "review_state": "candidate", "may_auto_confirm": False},
+        } for index, row in enumerate(segments) if isinstance(row, Mapping) and str(row.get("text") or "").strip()]
+        for unit in units:
+            unit["text_resolution"] = _resolve_reviewed_text(artifacts, unit)
+            unit["text"] = unit["text_resolution"]["text"]
+
+    canonical_sources = artifacts.get("canonical_text_sources") if isinstance(artifacts.get("canonical_text_sources"), list) else []
+    for source_index, payload in enumerate(canonical_sources):
+        if not isinstance(payload, Mapping):
+            continue
+        source = payload.get("source") if isinstance(payload.get("source"), Mapping) else {}
+        representation = payload.get("representation") if isinstance(payload.get("representation"), Mapping) else {}
+        canonical_text = str(representation.get("text") or "")
+        source_units = payload.get("units") if isinstance(payload.get("units"), Mapping) else {}
+        sentence_rows = source_units.get("sentences") if isinstance(source_units.get("sentences"), list) else []
+        for sentence_index, sentence in enumerate(sentence_rows):
+            if not isinstance(sentence, Mapping):
+                continue
+            pointer = sentence.get("pointer") if isinstance(sentence.get("pointer"), Mapping) else {}
+            text_range = pointer.get("text_range") if isinstance(pointer.get("text_range"), Mapping) else {}
+            start_char, end_char = text_range.get("start_char"), text_range.get("end_char")
+            if not isinstance(start_char, int) or not isinstance(end_char, int):
+                continue
+            text = canonical_text[start_char:end_char].strip()
+            if not text:
+                continue
+            source_id = str(source.get("source_id") or f"canonical-text:{source_index}")
+            units.append({
+                "utterance_id": f"{source_id}:sentence:{sentence_index}",
+                "speaker_id": "DOCUMENT_SOURCE",
+                "text": text,
+                "time_interval": {},
+                "non_temporal": True,
+                "source_artifact": "canonical_text.json",
+                "source_pointer": pointer,
+                "text_resolution": {
+                    "text": text,
+                    "authority": "admitted_canonical_text",
+                    "maturity": "source_record",
+                    "source_artifact": "canonical_text.json",
+                    "source_id": source_id,
+                    "source_version_id": source.get("source_version_id"),
+                    "pointer": pointer,
+                    "selection_reason": "The admitted canonical text and its Unicode-codepoint pointer are the governed source record.",
+                },
+                "interpretation_support": {"epistemic_status": "reported", "review_state": "candidate", "may_auto_confirm": False},
+            })
     units.sort(key=_communication_unit_sort_key)
     return units
 
@@ -688,6 +730,260 @@ def _speech_act_for_unit(unit: Mapping[str, Any]) -> tuple[str, str]:
     if re.search(r"\b(i promise|we promise|i will|we will)\b", lower):
         return "promise_candidate", "first-person future commitment marker"
     return "assertion", "declarative fallback; function remains a candidate"
+
+
+_TOPIC_STOPWORDS = {
+    "about", "after", "again", "also", "because", "before", "being", "between", "could", "does", "from",
+    "have", "into", "just", "more", "only", "other", "should", "that", "their", "them", "then", "there",
+    "these", "they", "this", "those", "through", "very", "what", "when", "where", "which", "while", "with",
+    "would", "your", "you", "and", "are", "but", "for", "not", "the", "was", "were",
+}
+_TOPIC_LOW_INFORMATION = {
+    "along", "everything", "get", "getting", "got", "look", "make", "one", "put", "thing", "things",
+    "thought", "way", "work", "works",
+}
+
+
+def _probable_proper_name_reference(term: str, rows: list[Dict[str, Any]]) -> bool:
+    """Flag a term in a multiword title-case reference without claiming identity."""
+    if " " in term or len(rows) < 2:
+        return False
+    title_sequence = re.compile(r"\b[A-Z][^\W\d_'-]{1,}(?:\s+[A-Z][^\W\d_'-]{1,})+\b", flags=re.UNICODE)
+    for row in rows:
+        for match in title_sequence.finditer(str(row.get("text") or "")):
+            if term in {part.casefold() for part in match.group(0).split()}:
+                return True
+    return False
+
+
+def _topic_model_projection(nodes: list[Dict[str, Any]], artifacts: Mapping[str, Any]) -> Dict[str, Any]:
+    """Project an existing quantitative product; retain a declared compatibility fallback."""
+    term_occurrences: Dict[str, list[Dict[str, Any]]] = {}
+    token_total = 0
+    for node in nodes:
+        text = str(node.get("text") or "")
+        terms = [term.casefold() for term in re.findall(r"[^\W\d_][^\W_'-]{2,}", text, flags=re.UNICODE)]
+        terms = [term for term in terms if term not in _TOPIC_STOPWORDS]
+        token_total += len(terms)
+        for term in sorted(set(terms)):
+            temporal_scope = node.get("temporal_scope") if isinstance(node.get("temporal_scope"), Mapping) else {}
+            scene_ids = []
+            if node.get("temporal_anchor_valid") is not False:
+                scene_ids = sorted({
+                    str(scene.get("scene_id"))
+                    for scene in _scene_support_for_interval(
+                        artifacts,
+                        float(temporal_scope.get("start") or 0),
+                        float(temporal_scope.get("end") or temporal_scope.get("start") or 0),
+                    )
+                    if str(scene.get("scene_id") or "").strip()
+                })
+            term_occurrences.setdefault(term, []).append({
+                "record_id": node.get("node_id"),
+                "text": text,
+                "speaker_id": node.get("speaker_id"),
+                "presenter": node.get("presenter"),
+                "narrative_agent_ids": node.get("narrative_agent_ids") if isinstance(node.get("narrative_agent_ids"), list) else [],
+                "temporal_scope": temporal_scope,
+                "scene_ids": scene_ids,
+                "temporal_anchor_valid": node.get("temporal_anchor_valid"),
+                "source_pointer": node.get("source_pointer"),
+                "source_artifact": node.get("source_artifact"),
+            })
+    quantitative = artifacts.get("quan_analysis") if isinstance(artifacts.get("quan_analysis"), Mapping) else {}
+    evidence_map = quantitative.get("evidence_map") if isinstance(quantitative.get("evidence_map"), Mapping) else {}
+    phrase_rows = evidence_map.get("bigrams") if isinstance(evidence_map.get("bigrams"), list) else []
+    term_family = "tfidf_terms" if isinstance(evidence_map.get("tfidf_terms"), list) and evidence_map.get("tfidf_terms") else "frequent_terms"
+    term_rows = evidence_map.get(term_family) if isinstance(evidence_map.get(term_family), list) else []
+    quantitative_family = f"bigrams + {term_family}" if phrase_rows else term_family
+    quantitative_rows = [*phrase_rows, *term_rows]
+    quantitative_seeds: list[str] = []
+    for row in quantitative_rows:
+        if not isinstance(row, Mapping):
+            continue
+        seed = str(row.get("term") or row.get("phrase") or "").strip().casefold()
+        if seed and seed not in quantitative_seeds:
+            quantitative_seeds.append(seed)
+    corrections = artifacts.get("annotation_corrections") if isinstance(artifacts.get("annotation_corrections"), Mapping) else {}
+    topic_corrections = {
+        str(row.get("candidate_id")): row
+        for row in corrections.get("topic_candidate_corrections", []) if isinstance(corrections.get("topic_candidate_corrections"), list)
+        if isinstance(row, Mapping) and str(row.get("candidate_id") or "").strip()
+    }
+    excluded_candidates = []
+    if quantitative_seeds:
+        ranked = []
+        for seed in quantitative_seeds:
+            seed_terms = [part for part in seed.split() if part]
+            rows = term_occurrences.get(seed, []) if len(seed_terms) == 1 else []
+            if not rows:
+                phrase_pattern = re.compile(rf"(?<!\w){re.escape(seed)}(?!\w)", flags=re.IGNORECASE)
+                rows = [
+                    occurrence
+                    for node in nodes
+                    if phrase_pattern.search(str(node.get("text") or ""))
+                    for occurrence in [{
+                        "record_id": node.get("node_id"),
+                        "text": str(node.get("text") or ""),
+                        "speaker_id": node.get("speaker_id"),
+                        "presenter": node.get("presenter"),
+                        "narrative_agent_ids": node.get("narrative_agent_ids") if isinstance(node.get("narrative_agent_ids"), list) else [],
+                        "temporal_scope": node.get("temporal_scope") if isinstance(node.get("temporal_scope"), Mapping) else {},
+                        "scene_ids": sorted({str(scene.get("scene_id")) for scene in _scene_support_for_interval(artifacts, float((node.get("temporal_scope") or {}).get("start") or 0), float((node.get("temporal_scope") or {}).get("end") or 0)) if str(scene.get("scene_id") or "").strip()}) if node.get("temporal_anchor_valid") is not False else [],
+                        "temporal_anchor_valid": node.get("temporal_anchor_valid"),
+                        "source_pointer": node.get("source_pointer"),
+                        "source_artifact": node.get("source_artifact"),
+                    }]
+                ]
+            if rows:
+                candidate_id = f"topic-candidate:{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]}"
+                correction = topic_corrections.get(candidate_id) or {}
+                analyst_reviewed = str(correction.get("decision") or "") in {"revise", "confirm", "reject"}
+                exclusion_reason = (
+                    "low_information_lexeme" if len(seed_terms) == 1 and seed in _TOPIC_LOW_INFORMATION else
+                    "probable_named_reference" if len(seed_terms) == 1 and _probable_proper_name_reference(seed, rows) else
+                    None
+                )
+                if exclusion_reason and not analyst_reviewed:
+                    excluded_candidates.append({
+                        "candidate_id": candidate_id,
+                        "label": seed,
+                        "reason": exclusion_reason,
+                        "document_frequency": len(rows),
+                        "source_record_ids": [str(row.get("record_id")) for row in rows],
+                    })
+                    continue
+                ranked.append((seed, rows))
+                if len(ranked) >= 12:
+                    break
+        method = f"existing quantitative analysis · {quantitative_family.replace('_', ' ')}"
+        method_state = "operational_existing_producer"
+        producer = {
+            "producer_id": "quantitative_analysis",
+            "source_artifact": str((artifacts.get("quan_analysis_provenance") or {}).get("source_artifact") or "quan_analysis.json"),
+            "artifact_sha256": (artifacts.get("quan_analysis_provenance") or {}).get("artifact_sha256"),
+            "fallback_used": False,
+        }
+    else:
+        ranked = sorted(
+            ((term, rows) for term, rows in term_occurrences.items() if len(rows) >= 2 and term not in _TOPIC_LOW_INFORMATION and not _probable_proper_name_reference(term, rows)),
+            key=lambda item: (-len(item[1]), item[0]),
+        )[:12]
+        method = "compatibility fallback · repeated-term document frequency"
+        method_state = "compatibility_fallback"
+        producer = {
+            "producer_id": "communications_topic_projection",
+            "source_artifact": None,
+            "artifact_sha256": None,
+            "fallback_used": True,
+            "reason": "The existing quantitative-analysis artifact was unavailable or contained no term evidence.",
+        }
+    candidates = []
+    for term, rows in ranked:
+        speakers = sorted({str(row.get("speaker_id")) for row in rows if str(row.get("speaker_id") or "").upper() not in {"", "UNKNOWN", "DOCUMENT_SOURCE"}})
+        narrative_agents = sorted({str(agent_id) for row in rows for agent_id in row.get("narrative_agent_ids", []) if str(agent_id).strip()})
+        candidate_id = f"topic-candidate:{hashlib.sha256(term.encode('utf-8')).hexdigest()[:16]}"
+        correction = topic_corrections.get(candidate_id) or {}
+        decision = str(correction.get("decision") or "candidate")
+        candidates.append({
+            "candidate_id": candidate_id,
+            "label": str(correction.get("label") or term),
+            "generated_label": term,
+            "status": "analyst_confirmed" if decision == "confirm" else "analyst_rejected" if decision == "reject" else "edited_candidate" if decision == "revise" else "candidate",
+            "review_state": decision,
+            "review_correction_id": correction.get("id"),
+            "thread_description": str(correction.get("description") or ""),
+            "review_note": str(correction.get("review_note") or ""),
+            "document_frequency": len(rows),
+            "coverage_ratio": round(len(rows) / max(1, len(nodes)), 6),
+            "speaker_ids": speakers,
+            "narrative_agent_ids": narrative_agents,
+            "occurrences": rows,
+            "qualification": "Repeated lexical evidence is a review candidate, not an analyst-confirmed topic or factual finding.",
+        })
+    confirmed_topics = []
+    for candidate in candidates:
+        if candidate["status"] != "analyst_confirmed" or not candidate.get("review_correction_id"):
+            continue
+        generated_label = str(candidate.get("generated_label") or candidate["label"])
+        confirmed_topics.append({
+            "topic_id": f"topic:{hashlib.sha256(candidate['candidate_id'].encode('utf-8')).hexdigest()[:16]}",
+            "label": candidate["label"],
+            "definition": candidate.get("thread_description") or f"Source contributions containing the reviewed lexical evidence ‘{generated_label}’.",
+            "inclusion_criteria": [f"Contains the producer-selected term or phrase ‘{generated_label}’ within a governed source unit."],
+            "exclusion_criteria": ["No claim is made about synonymy, irony, negation, intent, or factual truth without separate analyst review."],
+            "candidate_ids": [candidate["candidate_id"]],
+            "decision_receipt_id": candidate["review_correction_id"],
+            "source_record_ids": [str(row.get("record_id")) for row in candidate["occurrences"]],
+            "occurrence_count": len(candidate["occurrences"]),
+            "review_state": "analyst_confirmed",
+            "qualification": "A governed codebook projection of an explicit analyst correction; occurrence membership remains lexical and source-linked.",
+        })
+    aggregate_records = []
+    for candidate in candidates:
+        if candidate["status"] == "analyst_rejected":
+            continue
+        topic_ref = candidate["candidate_id"]
+        for metric, subject_key, subject_ids in (
+            ("speaker_topic", "speaker_id", candidate["speaker_ids"]),
+            ("narrative_agent_topic", "narrative_agent_id", candidate["narrative_agent_ids"]),
+            ("scene_topic", "scene_id", sorted({scene_id for row in candidate["occurrences"] for scene_id in row.get("scene_ids", [])})),
+        ):
+            for subject_id in subject_ids:
+                matched = [
+                    row for row in candidate["occurrences"]
+                    if subject_id in (
+                        [str(row.get("speaker_id"))] if metric == "speaker_topic" else
+                        row.get("narrative_agent_ids", []) if metric == "narrative_agent_topic" else
+                        row.get("scene_ids", [])
+                    )
+                ]
+                aggregate_records.append({
+                    "aggregate_id": f"{metric}:{hashlib.sha256(f'{subject_id}:{topic_ref}'.encode('utf-8')).hexdigest()[:16]}",
+                    "metric": metric,
+                    subject_key: subject_id,
+                    "subject_id": subject_id,
+                    "topic_candidate_id": topic_ref,
+                    "topic_label": candidate["label"],
+                    "occurrence_count": len(matched),
+                    "source_record_ids": [str(row.get("record_id")) for row in matched],
+                    "review_state": candidate["status"],
+                    "qualification": "A source-linked distribution candidate; confirmation records an analyst review, not a factual finding.",
+                })
+    aggregate_states = {
+        metric: "candidate" if any(row["metric"] == metric for row in aggregate_records) else unavailable
+        for metric, unavailable in (
+            ("speaker_topic", "not_available_without_speaker_attribution"),
+            ("narrative_agent_topic", "not_available_without_explicit_narrative_agent_reference"),
+            ("scene_topic", "not_available_without_governed_scene_membership"),
+        )
+    }
+    return {
+        "schema": "datascene.topic_model_projection.v2",
+        "companion_schema_version": "0.1.1",
+        "status": "candidate" if candidates else "not_available",
+        "method": method,
+        "method_state": method_state,
+        "producer": producer,
+        "candidate_policy": {
+            "schema": "datascene.topic_candidate_policy.v1",
+            "phrase_precedence": "producer_supplied_bigrams_before_terms",
+            "proper_name_policy": "exclude_probable_named_references_unless_analyst_confirmed",
+            "low_information_policy": "exclude_governed_low_information_lexemes_unless_analyst_confirmed",
+            "excluded_count": len(excluded_candidates),
+        },
+        "excluded_candidates": excluded_candidates,
+        "corpus": {"unit_count": len(nodes), "token_count": token_total, "source_linked": True},
+        "topic_candidates": candidates,
+        "confirmed_topics": confirmed_topics,
+        "aggregates": aggregate_states,
+        "aggregate_records": aggregate_records,
+        "limitations": [
+            "Candidates reuse quantitative term or phrase evidence and do not resolve synonymy, polysemy, irony, negation, or topic importance.",
+            "Probable proper-name references and governed low-information lexemes are excluded from topic candidates, but remain traceable in the filtering report.",
+            "Analyst confirmation is required before a candidate becomes a governed topic.",
+        ],
+    }
 
 
 def _presenter_for_interval(artifacts: Mapping[str, Any], unit: Mapping[str, Any], start: float, end: float) -> Dict[str, Any]:
@@ -974,7 +1270,11 @@ def build_communication_profile(artifacts: Mapping[str, Any]) -> Dict[str, Any]:
         start = _float_or(interval.get("start_ms")) / 1000.0
         end = _float_or(interval.get("end_ms"), _float_or(interval.get("start_ms"))) / 1000.0
         act, act_method = _speech_act_for_unit(unit)
-        presenter = _presenter_for_interval(artifacts, unit, start, end)
+        presenter = (
+            {"label": "Document source", "status": "not_applicable", "source_artifact": "canonical_text.json", "selection_reason": "A document sentence has no audiovisual presenter assignment."}
+            if unit.get("non_temporal")
+            else _presenter_for_interval(artifacts, unit, start, end)
+        )
         speech_acts[act] += 1
         role = "claim" if act in {"assertion", "warning", "promise_candidate"} else "communicative_unit"
         relation = None
@@ -995,6 +1295,7 @@ def build_communication_profile(artifacts: Mapping[str, Any]) -> Dict[str, Any]:
             "text": text,
             "speaker_id": unit.get("speaker_id") or "UNKNOWN",
             "presenter": presenter,
+            "narrative_agent_ids": [str(value) for value in unit.get("narrative_agent_ids", []) if str(value).strip()] if isinstance(unit.get("narrative_agent_ids"), list) else [],
             "temporal_scope": {"start": start, "end": end},
             "speech_act": act,
             "argument_role": role,
@@ -1003,12 +1304,13 @@ def build_communication_profile(artifacts: Mapping[str, Any]) -> Dict[str, Any]:
             "truth_status": "undetermined",
             "review_state": "candidate",
             "method": act_method,
-            "source_artifact": "dependency_sfl_stage1.json" if unit.get("sfl_lite") else "transcript.json",
-            "input_traceback": {"text": text_resolution, "presenter": presenter},
+            "source_artifact": unit.get("source_artifact") or ("dependency_sfl_stage1.json" if unit.get("sfl_lite") else "transcript.json"),
+            "source_pointer": unit.get("source_pointer"),
+            "input_traceback": {"text": text_resolution, "presenter": presenter, "source_pointer": unit.get("source_pointer")},
             "temporal_anchor_valid": _valid_finite_number(interval.get("start_ms")) and _valid_finite_number(interval.get("end_ms", interval.get("start_ms"))),
         }
         nodes.append(node)
-        base_record = {"record_id": node_id, "start": start, "end": end, "text": text, "presenter": presenter, "source_artifact": text_resolution.get("source_artifact") or node["source_artifact"], "review_state": "candidate", "input_traceback": {"text": text_resolution, "presenter": presenter}}
+        base_record = {"record_id": node_id, "start": start, "end": end, "text": text, "presenter": presenter, "source_artifact": text_resolution.get("source_artifact") or node["source_artifact"], "source_pointer": node.get("source_pointer"), "temporal_anchor_valid": node["temporal_anchor_valid"], "review_state": "candidate", "input_traceback": {"text": text_resolution, "presenter": presenter, "source_pointer": node.get("source_pointer")}}
         records_by_family["argument_detection"].append({**base_record, "producer": COMMUNICATION_PRODUCERS["argument_detection"], "class": f"{role} · {argument_nature}", "argument_role": role, "argument_class": argument_nature, "rationale": "explicit connective and utterance-form rule", "truth_status": "undetermined"})
         records_by_family["speech_acts"].append({**base_record, "producer": COMMUNICATION_PRODUCERS["speech_acts"], "class": act, "rationale": act_method})
         action, action_rationale = _communicative_action(act, text)
@@ -1120,6 +1422,8 @@ def build_communication_profile(artifacts: Mapping[str, Any]) -> Dict[str, Any]:
             "truth_status": "undetermined",
             "source_artifact": node["source_artifact"],
             "input_traceback": node["input_traceback"],
+            "temporal_anchor_valid": node["temporal_anchor_valid"],
+            "source_pointer": node.get("source_pointer"),
         })
 
     # Dialogue participation is a discourse record in its own right. It must not
@@ -1325,6 +1629,7 @@ def build_communication_profile(artifacts: Mapping[str, Any]) -> Dict[str, Any]:
         "records_by_family": records_by_family,
         "utterances": timed,
         "argument_graph": {"schema": "datascene.argument_graph.v1", "nodes": nodes, "edges": edges, "qualification": "Nodes record represented utterances and candidate argument roles. A spoken claim is not a verified fact; graph edges do not establish truth, validity or independent corroboration."},
+        "topic_model": _topic_model_projection(nodes, artifacts),
         "summary": {"families": len(families), "fields": fields, "available_fields": available, "utterances": len(timed), "argument_nodes": len(nodes), "argument_edges": len(edges)},
         "qualification": "Communicational findings are source-bound descriptions or review candidates. Expression status remains distinct from truth status and speaker intention.",
         "maturity_precedence": {

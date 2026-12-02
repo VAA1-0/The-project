@@ -129,6 +129,37 @@ export interface VideoMetadata {
   projectId?: string;
   sourceSizeBytes?: number;
   sourceVideoMessage?: string;
+  textSources?: ProjectTextSourceMetadata[];
+  webSources?: ProjectWebSourceMetadata[];
+}
+
+export interface ProjectTextSourceMetadata {
+  source_key: string;
+  title?: string;
+  original_filename?: string;
+  adapter_id?: string;
+  mime_type?: string;
+  encoding?: string;
+  original_bytes?: number;
+  canonical_codepoints?: number;
+  paragraph_count?: number;
+  sentence_count?: number;
+  admitted_at?: string;
+  analysis_id: string;
+}
+
+export interface ProjectWebSourceMetadata {
+  id: string;
+  url: string;
+  title?: string;
+  preference?: "main" | "supporting" | "background";
+  retrieved_at?: string;
+  status?: string;
+  http_status?: number;
+  content_type?: string;
+  content_bytes?: number;
+  content_sha256?: string;
+  analysis_id: string;
 }
 
 export type SourceAnnotationContext = {
@@ -7189,6 +7220,8 @@ export class VideoService {
         cvatID: info.cvatID,
         projectId: info.project_id,
         sourceSizeBytes: info.source_size_bytes,
+        textSources: Array.isArray(info.text_sources) ? info.text_sources : [],
+        webSources: Array.isArray(info.web_sources) ? info.web_sources : [],
       }));
     } catch (error) {
       console.warn(

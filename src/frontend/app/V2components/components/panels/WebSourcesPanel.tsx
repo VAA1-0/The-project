@@ -57,6 +57,7 @@ export default function WebSourcesPanel() {
       setMetadata(next);
       setUrl("");
       setMessage("Source retrieved and saved to the active analysis.");
+      window.dispatchEvent(new CustomEvent("project-sources-changed"));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Retrieval failed.");
     } finally {
@@ -70,6 +71,7 @@ export default function WebSourcesPanel() {
     try {
       setMetadata(await apiService.updateSourceMediaWebMetadataPreference(analysisId, source.id, preference));
       setMessage("Source governance updated.");
+      window.dispatchEvent(new CustomEvent("project-sources-changed"));
     } finally {
       setBusy(false);
     }

@@ -91,6 +91,66 @@ export async function GET(request: NextRequest) {
           try {
             const info = await readBoundedRecord(recordPath);
             const analysisId = info.analysis_id || entry.name;
+            let textSources: Array<Record<string, unknown>> = [];
+            let webSources: Array<Record<string, unknown>> = [];
+            try {
+              const manifestRaw = await fs.readFile(
+                path.join(root, entry.name, "communication_text_sources_manifest.json"),
+                "utf8",
+              );
+              const manifest = JSON.parse(manifestRaw);
+              const recordProjectId =
+                catalogueIndex[analysisId]?.project_id ||
+                info.project_id ||
+                "local-research-project";
+              if (
+                manifest?.analysis_id === analysisId &&
+                manifest?.project_id === recordProjectId &&
+                Array.isArray(manifest?.sources)
+              ) {
+                textSources = manifest.sources.map((source: Record<string, unknown>) => ({
+                  source_key: source.source_key,
+                  title: source.title,
+                  original_filename: source.original_filename,
+                  adapter_id: source.adapter_id,
+                  mime_type: source.mime_type,
+                  encoding: source.encoding,
+                  original_bytes: source.original_bytes,
+                  canonical_codepoints: source.canonical_codepoints,
+                  paragraph_count: source.paragraph_count,
+                  sentence_count: source.sentence_count,
+                  admitted_at: source.admitted_at,
+                  analysis_id: analysisId,
+                }));
+              }
+            } catch {}
+            try {
+              const manifestRaw = await fs.readFile(
+                path.join(root, entry.name, "source_media_web_metadata_sources.json"),
+                "utf8",
+              );
+              const manifest = JSON.parse(manifestRaw);
+              if (manifest?.analysis_id === analysisId && Array.isArray(manifest?.sources)) {
+                webSources = manifest.sources.map((source: Record<string, unknown>) => {
+                  const fields = source.fields && typeof source.fields === "object"
+                    ? source.fields as Record<string, unknown>
+                    : {};
+                  return {
+                    id: source.id,
+                    url: source.url,
+                    title: fields.title,
+                    preference: source.preference,
+                    retrieved_at: source.retrieved_at,
+                    status: source.status,
+                    http_status: source.http_status,
+                    content_type: source.content_type,
+                    content_bytes: source.content_bytes,
+                    content_sha256: source.content_sha256,
+                    analysis_id: analysisId,
+                  };
+                });
+              }
+            } catch {}
             const requiredBranchError = info.visual_error
               ? `Visual analysis incomplete: ${info.visual_error}`
               : info.audio_error
@@ -118,6 +178,8 @@ export async function GET(request: NextRequest) {
                 },
                 start_time: info.start_time,
                 record_mtime_ms: info.record_mtime_ms,
+                text_sources: textSources,
+                web_sources: webSources,
               },
             ] as const;
           } catch {

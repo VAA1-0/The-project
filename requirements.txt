@@ -147,7 +147,7 @@ six==1.17.0
 
 # Configuration & Serialization
 pyyaml==6.0.3
-jsonschema==4.23.0
+jsonschema[format]==4.23.0
 annotated-types==0.7.0
 typing-extensions==4.15.0
 typing-inspection==0.4.2
@@ -196,3 +196,4 @@ annotated-doc==0.0.4
 #    c) NumPy, SciPy, pandas
 #    d) OpenCV, PIL
 #    e) Remaining packages
+pypdfium2==5.15.2

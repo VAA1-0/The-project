@@ -1,6 +1,6 @@
 """Offline draft-contract validation; never verifies authority or writes live data.
 
-Requires jsonschema 4.23.0 (see the schema package's requirements-validation.txt).
+Requires jsonschema[format] 4.23.0 (see the schema package's requirements-validation.txt).
 External source ownership, ledger decisions and snapshot hashes need runtime adapters.
 """
 import argparse

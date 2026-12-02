@@ -9,7 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { eventBus } from "@/lib/golden-layout-lib/eventBus";
 import { VideoService, type VideoMetadata } from "@/lib/video-service";
 import { useLayoutHost } from "../LayoutHost";
@@ -36,6 +36,32 @@ import {
 } from "@/components/ui/tooltip";
 
 const ANALYSIS_QUEUE_STORAGE_KEY = "vaa1.analysis.queue.v1";
+
+function ProjectSourceDropdown({
+  title,
+  count,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  count: number;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      open={defaultOpen || undefined}
+      data-project-source-group={title.toLowerCase()}
+      className="overflow-hidden rounded border border-[#292929] bg-[#171717]"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[#9a9a9a] hover:bg-[#202020]">
+        <span>{title}</span>
+        <span className="font-normal tracking-normal text-[#626262]">{count}</span>
+      </summary>
+      <div className="space-y-2 border-t border-[#292929] p-2">{children}</div>
+    </details>
+  );
+}
 
 export default function ProjectPanel() {
   const { openPanel } = useLayoutHost();
@@ -148,10 +174,12 @@ export default function ProjectPanel() {
     // Listen for video-uploaded event to refresh list
     const handler = () => loadListSafe();
     window.addEventListener("video-uploaded", handler);
+    window.addEventListener("project-sources-changed", handler);
     return () => {
       mounted = false;
       if (retryTimeout !== undefined) window.clearTimeout(retryTimeout);
       window.removeEventListener("video-uploaded", handler);
+      window.removeEventListener("project-sources-changed", handler);
     };
   }, []);
 
@@ -234,8 +262,18 @@ export default function ProjectPanel() {
     };
   }, []);
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredVideos = libraryVideos.filter((video) =>
-    video.name?.toLowerCase().includes(searchQuery.toLowerCase()),
+    !normalizedSearch ||
+    video.name?.toLowerCase().includes(normalizedSearch) ||
+    video.textSources?.some((source) =>
+      [source.title, source.original_filename, source.mime_type]
+        .some((value) => value?.toLowerCase().includes(normalizedSearch)),
+    ) ||
+    video.webSources?.some((source) =>
+      [source.title, source.url, source.preference]
+        .some((value) => value?.toLowerCase().includes(normalizedSearch)),
+    ),
   );
   const projectGroups = Array.from(
     filteredVideos.reduce((groups, video) => {
@@ -909,6 +947,7 @@ export default function ProjectPanel() {
                     {projectVideos.length} saved analysis{projectVideos.length === 1 ? "" : "es"}
                   </div>
                 </button>
+                <ProjectSourceDropdown title="Video" count={projectVideos.length} defaultOpen>
                 {projectVideos.map((vid, idx: number) => (
               <div
                 key={vid.id}
@@ -1108,6 +1147,76 @@ export default function ProjectPanel() {
                   </div>
                 </div>
               </div>
+                ))}
+                </ProjectSourceDropdown>
+                <ProjectSourceDropdown
+                  title="Text"
+                  count={projectVideos.reduce((count, video) => count + (video.textSources?.length || 0), 0)}
+                >
+                  {projectVideos.flatMap((video) => video.textSources || []).map((source) => (
+                    <article
+                      key={`${source.analysis_id}:${source.source_key}`}
+                      data-project-source-key={source.source_key}
+                      className="rounded bg-slate-950/20 p-2.5"
+                    >
+                      <div className="truncate text-xs font-medium text-slate-300">
+                        {source.title || source.original_filename || source.source_key.slice(0, 16)}
+                      </div>
+                      <div className="mt-1 text-[10px] text-[var(--ui-passive-text)]">
+                        {(source.adapter_id || "text").replaceAll("_", " ")}
+                        {source.mime_type ? ` • ${source.mime_type}` : ""}
+                      </div>
+                      <div className="mt-1 text-[10px] text-[var(--ui-passive-text)]">
+                        {source.sentence_count ?? 0} sentences
+                        {source.canonical_codepoints != null ? ` • ${source.canonical_codepoints.toLocaleString()} characters` : ""}
+                        {source.original_bytes != null ? ` • ${source.original_bytes.toLocaleString()} bytes` : ""}
+                      </div>
+                      <div className="mt-1 text-[9px] text-[#626262]">
+                        {formatTimestamp(source.admitted_at) ? `Admitted ${formatTimestamp(source.admitted_at)}` : "Governed project source"}
+                      </div>
+                    </article>
+                  ))}
+                  {projectVideos.every((video) => !video.textSources?.length) ? (
+                    <div className="p-2 text-[10px] text-[#626262]">No text or PDF sources admitted yet.</div>
+                  ) : null}
+                </ProjectSourceDropdown>
+                <ProjectSourceDropdown
+                  title="Web"
+                  count={projectVideos.reduce((count, video) => count + (video.webSources?.length || 0), 0)}
+                >
+                  {projectVideos.flatMap((video) => video.webSources || []).map((source) => (
+                    <article
+                      key={`${source.analysis_id}:${source.id || source.url}`}
+                      data-project-web-source-id={source.id}
+                      className="rounded bg-slate-950/20 p-2.5"
+                    >
+                      <div className="truncate text-xs font-medium text-slate-300">
+                        {source.title || source.url}
+                      </div>
+                      <div className="mt-1 truncate text-[10px] text-cyan-200/60" title={source.url}>
+                        {source.url}
+                      </div>
+                      <div className="mt-1 text-[10px] text-[var(--ui-passive-text)]">
+                        {source.preference || "supporting"}
+                        {source.http_status ? ` • HTTP ${source.http_status}` : ""}
+                        {source.content_type ? ` • ${source.content_type}` : ""}
+                        {source.content_bytes != null ? ` • ${source.content_bytes.toLocaleString()} bytes` : ""}
+                      </div>
+                      <div className="mt-1 text-[9px] text-[#626262]">
+                        {formatTimestamp(source.retrieved_at) ? `Retrieved ${formatTimestamp(source.retrieved_at)}` : "Governed web source"}
+                      </div>
+                    </article>
+                  ))}
+                  {projectVideos.every((video) => !video.webSources?.length) ? (
+                    <div className="p-2 text-[10px] text-[#626262]">No governed web sources registered yet.</div>
+                  ) : null}
+                </ProjectSourceDropdown>
+                {(["Photos", "Audio", "Data"] as const).map((family) => (
+                  <ProjectSourceDropdown key={family} title={family} count={0}>
+                    <div className="p-2 text-[10px] text-[#626262]">
+                      No governed {family.toLowerCase()} sources registered yet.
+                    </div>
+                  </ProjectSourceDropdown>
                 ))}
               </section>
             ))}

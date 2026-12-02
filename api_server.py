@@ -384,6 +384,17 @@ from src.backend.analysis.research_corpus_ingestion import (
     copy_upload_bounded,
 )
 from src.backend.analysis.golden_retriever_validation import validate_package as validate_acquisition_package
+from src.backend.analysis.topic_analysis_validation import validate_topic_analysis
+from src.backend.analysis.canonical_text_ingestion import (
+    MAX_SOURCE_BYTES,
+    TextIngestionError,
+    admit_canonical_text,
+    adapter_capabilities as textual_input_capabilities,
+    canonicalize_text,
+    ingest_text_bytes,
+    load_admitted_canonical_texts,
+    load_text_source_manifest,
+)
 from src.backend.analysis.analysis_recovery import (
     atomic_write_json,
     load_recoverable_json,
@@ -3610,6 +3621,7 @@ def build_annotation_corrections_payload(status: Dict[str, Any]) -> Dict[str, An
         "communication_attribute_corrections": corrections.get(
             "communication_attribute_corrections", []
         ),
+        "topic_candidate_corrections": corrections.get("topic_candidate_corrections", []),
         "master_schema_presence_intervals": corrections.get(
             "master_schema_presence_intervals", []
         ),
@@ -3629,6 +3641,7 @@ ANNOTATION_CORRECTION_COLLECTIONS = (
     "manual_visual_annotations",
     "proliferation_decisions",
     "communication_attribute_corrections",
+    "topic_candidate_corrections",
     "master_schema_presence_intervals",
     "meaning_network_custom_lanes",
 )
@@ -9114,6 +9127,175 @@ async def validate_golden_retriever_package(payload: Dict[str, Any] = Body(...))
     return validate_acquisition_package(payload)
 
 
+@app.post("/api/analysis/{analysis_id}/communication/topic-analysis/validate", response_model=dict)
+async def validate_communication_topic_analysis(analysis_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Validate a Topic Analysis companion payload without persisting or publishing it."""
+    return validate_topic_analysis(payload, expected_analysis_id=analysis_id)
+
+
+@app.get("/api/communication/text-input/capabilities", response_model=dict)
+async def get_communication_text_input_capabilities() -> dict:
+    """Disclose operational and planned textual adapters without overstating readiness."""
+    return textual_input_capabilities()
+
+
+@app.post("/api/analysis/{analysis_id}/communication/text-input/normalize", response_model=dict)
+async def normalize_communication_text_input(analysis_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Canonicalize direct Unicode input without persisting or publishing it."""
+    if get_analysis_entry(analysis_id) is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    text = payload.get("text")
+    if not isinstance(text, str):
+        raise HTTPException(status_code=422, detail="text must be a Unicode string")
+    source_id = str(payload.get("source_id") or f"source:text:{analysis_id}:inline").strip()
+    title = str(payload.get("title") or "Direct textual input").strip()
+    try:
+        return canonicalize_text(text, source_id=source_id, title=title)
+    except TextIngestionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/analysis/{analysis_id}/communication/text-sources/normalize", response_model=dict)
+async def normalize_communication_text_source(analysis_id: str, file: UploadFile = File(...)) -> dict:
+    """Decode and canonicalize an operational textual source adapter without writing it."""
+    if get_analysis_entry(analysis_id) is None:
+        raise HTTPException(status_code=404, detail="Analysis ID not found")
+    data = await file.read(MAX_SOURCE_BYTES + 1)
+    source_hash = hashlib.sha256(data).hexdigest()
+    source_id = f"source:text:{analysis_id}:{source_hash[:16]}"
+    try:
+        return ingest_text_bytes(
+            data,
+            filename=file.filename or "source.txt",
+            mime_type=file.content_type,
+            source_id=source_id,
+        )
+    except TextIngestionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/analysis/{analysis_id}/communication/text-input/admit", response_model=dict)
+async def admit_communication_text_input(
+    analysis_id: str,
+    payload: Dict[str, Any] = Body(...),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Admit direct Unicode text into immutable, project-scoped communication storage."""
+    project_id = str(payload.get("project_id") or "").strip()
+    workspace_id = str(payload.get("workspace_id") or "default").strip()
+    text = payload.get("text")
+    if not project_id:
+        raise HTTPException(status_code=422, detail="project_id is required")
+    if not isinstance(text, str):
+        raise HTTPException(status_code=422, detail="text must be a Unicode string")
+    account, status, _ = _text_source_admission_context(analysis_id, project_id, workspace_id, authorization)
+    source_id = str(payload.get("source_id") or f"source:text:{analysis_id}:inline").strip()
+    title = str(payload.get("title") or "Direct textual input").strip()
+    original_bytes = text.encode("utf-8")
+    try:
+        canonical = canonicalize_text(text, source_id=source_id, title=title)
+        result = admit_canonical_text(
+            canonical,
+            original_bytes=original_bytes,
+            original_filename="direct-input.txt",
+            analysis_dir=RESULTS_DIR / analysis_id,
+            analysis_id=analysis_id,
+            project_id=project_id,
+            workspace_id=workspace_id,
+            admitted_by=str(account["analyst_id"]),
+        )
+    except TextIngestionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _record_text_source_admission(status, result)
+    return {"analysis_id": analysis_id, "project_id": project_id, "workspace_id": workspace_id, **result}
+
+
+@app.post("/api/analysis/{analysis_id}/communication/text-sources/admit", response_model=dict)
+async def admit_communication_text_source(
+    analysis_id: str,
+    project_id: str = Form(...),
+    workspace_id: str = Form("default"),
+    file: UploadFile = File(...),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Admit uploaded plain text or PDF into immutable, project-scoped communication storage."""
+    account, status, _ = _text_source_admission_context(analysis_id, project_id, workspace_id, authorization)
+    data = await file.read(MAX_SOURCE_BYTES + 1)
+    source_hash = hashlib.sha256(data).hexdigest()
+    source_id = f"source:text:{analysis_id}:{source_hash[:16]}"
+    try:
+        canonical = ingest_text_bytes(
+            data,
+            filename=file.filename or "source.txt",
+            mime_type=file.content_type,
+            source_id=source_id,
+        )
+        result = admit_canonical_text(
+            canonical,
+            original_bytes=data,
+            original_filename=file.filename or "source.txt",
+            analysis_dir=RESULTS_DIR / analysis_id,
+            analysis_id=analysis_id,
+            project_id=project_id,
+            workspace_id=workspace_id,
+            admitted_by=str(account["analyst_id"]),
+        )
+    except TextIngestionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _record_text_source_admission(status, result)
+    return {"analysis_id": analysis_id, "project_id": project_id, "workspace_id": workspace_id, **result}
+
+
+@app.get("/api/analysis/{analysis_id}/communication/text-sources", response_model=dict)
+async def list_communication_text_sources(
+    analysis_id: str,
+    project_id: str,
+    workspace_id: str = "default",
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Reopen the governed textual-source manifest without exposing source bytes."""
+    _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    try:
+        return load_text_source_manifest(
+            RESULTS_DIR / analysis_id,
+            analysis_id=analysis_id,
+            project_id=project_id,
+            workspace_id=workspace_id,
+        )
+    except TextIngestionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/analysis/{analysis_id}/communication/text-sources/{source_key}", response_model=dict)
+async def get_communication_text_source(
+    analysis_id: str,
+    source_key: str,
+    project_id: str,
+    workspace_id: str = "default",
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Reopen one canonical textual representation within its project boundary."""
+    _forensic_board_context(analysis_id, project_id, workspace_id, authorization)
+    if not re.fullmatch(r"[0-9a-f]{64}", source_key):
+        raise HTTPException(status_code=400, detail="source_key must be a lowercase SHA-256 digest")
+    try:
+        payloads = load_admitted_canonical_texts(
+            RESULTS_DIR / analysis_id,
+            analysis_id=analysis_id,
+            project_id=project_id,
+            workspace_id=workspace_id,
+        )
+    except TextIngestionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    payload = next(
+        (row for row in payloads if str((row.get("source") or {}).get("original_sha256") or "") == source_key),
+        None,
+    )
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Textual source not found")
+    return payload
+
+
 @app.post("/api/upload", response_model=dict)
 async def upload_video(
     file: UploadFile = File(...),
@@ -12970,6 +13152,65 @@ async def save_project_communication_attribute_correction(
     })
 
 
+@app.post("/api/projects/{project_id}/topic-candidate-corrections", response_model=dict)
+async def save_project_topic_candidate_correction(project_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
+    """Persist Topic review in the shared annotation-corrections artifact."""
+    records = continuity_project_records(project_id)
+    analysis_id = str(payload.get("analysis_id") or "").strip()
+    status = next((row for row in records if str(row.get("analysis_id") or "") == analysis_id), None)
+    if status is None:
+        raise HTTPException(status_code=403, detail="Analysis artifact is outside this project")
+    candidate_id = str(payload.get("candidate_id") or "").strip()
+    decision = str(payload.get("decision") or "").strip()
+    if not candidate_id:
+        raise HTTPException(status_code=400, detail="A Topic candidate is required")
+    if decision not in {"revise", "confirm", "reject"}:
+        raise HTTPException(status_code=400, detail="Topic decision must be revise, confirm or reject")
+    label = str(payload.get("label") or "").strip()
+    description = str(payload.get("description") or "").strip()
+    review_note = str(payload.get("review_note") or "").strip()
+    correction_id = f"topic:{candidate_id}"
+    now = utc_now_iso()
+    try:
+        with correction_write_lock(RESULTS_DIR.parent.parent, analysis_id):
+            corrections = json.loads(json.dumps(canonical_clock_corrections(analysis_id, status)))
+            collection = corrections.setdefault("topic_candidate_corrections", [])
+            existing = next((row for row in collection if isinstance(row, dict) and str(row.get("id") or "") == correction_id), None)
+            correction = existing if existing is not None else {"id": correction_id}
+            correction.update({
+                "candidate_id": candidate_id,
+                "decision": decision,
+                "label": label or None,
+                "description": description or None,
+                "review_note": review_note or None,
+                "producer_id": str(payload.get("producer_id") or ""),
+                "producer_artifact_sha256": str(payload.get("producer_artifact_sha256") or "") or None,
+                "authority": "explicit_user_correction" if decision in {"confirm", "reject"} else "explicit_user_edit",
+                "maturity": "mature_user_correction" if decision in {"confirm", "reject"} else "exploratory_user_edit",
+                "updated_at": now,
+                "updated_by": str(payload.get("created_by") or "analyst"),
+            })
+            if existing is None:
+                collection.append(correction)
+            corrections.update({"version": 1, "updated_at": now, "updated_by": correction["updated_by"], "correction_generation": uuid.uuid4().hex})
+            status["annotation_corrections"] = corrections
+            write_annotation_corrections_file(status, refresh_master_schema=True)
+            append_analysis_event(status, "topic_candidate_reviewed", details={"candidate_id": candidate_id, "decision": decision})
+            persist_analysis_record_for_status(status)
+    except CorrectionWriteBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "1"}) from exc
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return make_json_safe({
+        "status": "updated" if existing is not None else "saved",
+        "analysis_id": analysis_id,
+        "candidate_id": candidate_id,
+        "decision": decision,
+        "maturity": "mature_user_correction" if decision in {"confirm", "reject"} else "exploratory_user_edit",
+        "saloon_doors": ["communications_lens", "master_schema", "data_maturation", "search", "traceback"],
+    })
+
+
 @app.post("/api/projects/{project_id}/narrative-agent-continuity/decisions", response_model=dict)
 async def decide_project_narrative_agent_continuity(project_id: str, payload: Dict[str, Any] = Body(...)) -> dict:
     records = continuity_project_records(project_id)
@@ -15680,6 +15921,59 @@ def _forensic_board_context(analysis_id: str, project_id: str, workspace_id: str
     return account, status, RESULTS_DIR / analysis_id / "forensic_evidence_board.json"
 
 
+def _text_source_admission_context(
+    analysis_id: str,
+    project_id: str,
+    workspace_id: str,
+    authorization: Optional[str],
+) -> tuple[Dict[str, Any], Dict[str, Any], Path]:
+    account, status, board_path = _forensic_board_context(
+        analysis_id, project_id, workspace_id, authorization
+    )
+    # Loading the board applies its persisted project/workspace/analysis
+    # boundary checks before any source bytes can be admitted.
+    try:
+        load_forensic_board(
+            board_path,
+            project_id=project_id,
+            workspace_id=workspace_id,
+            analysis_id=analysis_id,
+        )
+    except EvidenceBoardError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    member = _scoped_member(account, project_id, workspace_id)
+    try:
+        require_right(member, "analysis.run")
+    except AccessGovernanceError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return account, status, board_path
+
+
+def _record_text_source_admission(status: Dict[str, Any], result: Dict[str, Any]) -> None:
+    analysis_id = str(status.get("analysis_id") or "")
+    if not analysis_id:
+        raise HTTPException(status_code=409, detail="Analysis identity is unavailable")
+    manifest_path = RESULTS_DIR / analysis_id / "communication_text_sources_manifest.json"
+    status.setdefault("output_files", {})["communication_text_sources_manifest"] = str(manifest_path)
+    status.setdefault("results", {}).setdefault("communication_analysis", {})["text_sources"] = {
+        "schema": "datascene.communication.text_sources_manifest.v1",
+        "path": str(manifest_path),
+        "source_count": len((result.get("manifest") or {}).get("sources") or []),
+        "updated_at": (result.get("manifest") or {}).get("updated_at"),
+    }
+    if result.get("status") == "admitted":
+        append_analysis_event(
+            status,
+            "communication_text_source_admitted",
+            details={
+                "source_key": (result.get("entry") or {}).get("source_key"),
+                "source_version_id": (result.get("entry") or {}).get("source_version_id"),
+                "adapter_id": (result.get("entry") or {}).get("adapter_id"),
+            },
+        )
+    persist_analysis_record_for_status(status)
+
+
 @app.get("/api/auth/config", response_model=dict)
 async def access_configuration() -> dict:
     return {"online_sign_in": bool(os.getenv("DATASCENE_OIDC_BRIDGE_SECRET")), "local_sign_in": bool(os.getenv("DATASCENE_LOCAL_SIGNIN_KEY")), "local_program_session": os.getenv("DATASCENE_DEPLOYMENT_MODE", "local_desktop") == "local_desktop"}
@@ -16008,6 +16302,29 @@ def _persisted_forensic_lens_projection(
         profile = artifact.get("profile")
         if not isinstance(profile, dict):
             return None
+        if lens == "communication":
+            if not isinstance(profile.get("topic_model"), dict) or profile["topic_model"].get("schema") != "datascene.topic_model_projection.v2":
+                return None
+            manifest_path = RESULTS_DIR / analysis_id / "communication_text_sources_manifest.json"
+            manifest_sha256 = hashlib.sha256(manifest_path.read_bytes()).hexdigest() if manifest_path.exists() else None
+            if artifact.get("text_sources_manifest_sha256") != manifest_sha256:
+                return None
+            producer = profile["topic_model"].get("producer") if isinstance(profile["topic_model"].get("producer"), dict) else {}
+            producer_paths = [
+                Path(str(producer.get("source_artifact") or "")),
+                Path(str(artifact.get("quan_analysis_source_artifact") or "")),
+                TRANSCRIPTS_DIR / f"{analysis_id}_quan.json",
+                RESULTS_DIR / analysis_id / "quan_analysis.json",
+            ]
+            producer_path = next((candidate for candidate in producer_paths if candidate.is_file()), None)
+            current_quant = read_json_artifact_if_available(producer_path) if producer_path else {}
+            current_quant_sha256 = hashlib.sha256(json.dumps(current_quant, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest() if current_quant else None
+            if artifact.get("quan_analysis_sha256") != current_quant_sha256:
+                return None
+            corrections = read_json_any_artifact(RESULTS_DIR / analysis_id / "annotation_corrections.json") or {}
+            current_correction_generation = corrections.get("correction_generation") if isinstance(corrections, dict) else None
+            if artifact.get("annotation_correction_generation") != current_correction_generation:
+                return None
     profile_summary = profile.get("summary") if isinstance(profile.get("summary"), dict) else {}
     available = int(profile_summary.get("available_fields") or profile_summary.get("measurement_count") or 0)
     evidence = [row for row in board.get("evidence", []) if isinstance(row, dict)]
@@ -16171,17 +16488,20 @@ def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace
         result_dir = RESULTS_DIR / analysis_id
         persisted_corrections = read_json_any_artifact(result_dir / "annotation_corrections.json") or {}
         corrections = persisted_corrections if isinstance(persisted_corrections, dict) else status.get("annotation_corrections") if isinstance(status.get("annotation_corrections"), dict) else {}
-        coordinate_rows = corrections.get("manual_visual_annotations") if isinstance(corrections.get("manual_visual_annotations"), list) else []
-        candidates = []
-        source_version_id = None
-        if isinstance(master, dict):
-            source_id = str((master.get("linkage") or {}).get("analysis_id") or analysis_id)
-            source_version_id = "sha256:" + hashlib.sha256(json.dumps({"master_schema": master, "manual_visual_annotations": coordinate_rows}, sort_keys=True, default=str).encode()).hexdigest()
-            candidates = master_schema_candidates(master, source_id=source_id, source_version_id=source_version_id, coordinate_rows=coordinate_rows)
-            candidates.extend(character_occurrence_candidates(coordinate_rows, source_id=source_id, source_version_id=source_version_id))
+        # Communications and Topic Analysis consume their governed language,
+        # scene, attribution and quantitative artifacts directly. Expanding the
+        # visual Master Schema candidate collection here was unused by this lens
+        # and made first hydration scale with an unrelated evidence-board layer.
+        candidates: list[dict] = []
         results = status.get("results") if isinstance(status.get("results"), dict) else {}
         audio_results = results.get("audio_analysis") if isinstance(results.get("audio_analysis"), dict) else {}
         visual_results = results.get("visual_analysis") if isinstance(results.get("visual_analysis"), dict) else {}
+        output_files = status.get("output_files") if isinstance(status.get("output_files"), dict) else {}
+        quan_path = Path(str(output_files.get("quan_analysis") or ""))
+        quan_analysis = read_json_artifact_if_available(quan_path) if quan_path.is_file() else {}
+        if not isinstance(quan_analysis, dict) or not quan_analysis:
+            quan_analysis = artifact_payload_from_status_any(status, "quan_analysis") or read_json_any_artifact(result_dir / "quan_analysis.json") or {}
+        quan_sha256 = hashlib.sha256(json.dumps(quan_analysis, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest() if quan_analysis else None
         artifacts = {
             "transcript": audio_results.get("transcript") if isinstance(audio_results.get("transcript"), dict) else artifact_payload_from_status_any(status, "transcript") or {},
             "source_media_metadata": status.get("source_media_metadata") if isinstance(status.get("source_media_metadata"), dict) else artifact_payload_from_status_any(status, "source_media_metadata") or {},
@@ -16196,7 +16516,20 @@ def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace
             "datascene_meaning_network": artifact_payload_from_status_any(status, "datascene_meaning_network") or read_json_any_artifact(result_dir / "datascene_meaning_network.json") or {},
             "active_speaker_synchrony": artifact_payload_from_status_any(status, "active_speaker_synchrony") or read_json_any_artifact(result_dir / "active_speaker_synchrony.json") or {},
             "mise_en_scene_scene_cards": artifact_payload_from_status_any(status, "mise_en_scene_scene_cards") or read_json_any_artifact(result_dir / "mise_en_scene_scene_card_report.json") or {},
+            "quan_analysis": quan_analysis,
+            "quan_analysis_provenance": {
+                "source_artifact": str(quan_path) if quan_path.is_file() else "quan_analysis.json" if quan_analysis else None,
+                "artifact_sha256": quan_sha256,
+            },
         }
+        text_manifest_path = result_dir / "communication_text_sources_manifest.json"
+        text_manifest_sha256 = hashlib.sha256(text_manifest_path.read_bytes()).hexdigest() if text_manifest_path.exists() else None
+        artifacts["canonical_text_sources"] = load_admitted_canonical_texts(
+            result_dir,
+            analysis_id=analysis_id,
+            project_id=project_id,
+            workspace_id=workspace_id,
+        )
         profile_source_version_id = "sha256:" + hashlib.sha256(json.dumps({
             "analysis_id": analysis_id,
             "master_schema": artifacts["master_schema"],
@@ -16207,6 +16540,8 @@ def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace
             "multimodal_meaning_stage1": artifacts["multimodal_meaning_stage1"],
             "active_speaker_synchrony": artifacts["active_speaker_synchrony"],
             "mise_en_scene_scene_cards": artifacts["mise_en_scene_scene_cards"],
+            "quan_analysis_sha256": quan_sha256,
+            "canonical_text_sources": artifacts["canonical_text_sources"],
         }, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
         projection = project_forensic_lens(board, lens="communication", project_id=project_id, workspace_id=workspace_id, analysis_id=analysis_id, candidates=candidates, artifacts=artifacts)
         profile = projection.get("profile", {}).get("communication", {})
@@ -16220,6 +16555,10 @@ def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace
             "generated_at": utc_now_iso(),
             "projection_schema": projection.get("schema"),
             "profile_sha256": hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest(),
+            "text_sources_manifest_sha256": text_manifest_sha256,
+            "quan_analysis_sha256": quan_sha256,
+            "annotation_correction_generation": corrections.get("correction_generation"),
+            "quan_analysis_source_artifact": str(quan_path) if quan_path.is_file() else None,
             "profile": profile,
         }
         atomic_write_json(profile_path, receipt)
@@ -16231,7 +16570,7 @@ def get_forensic_communication_lens(analysis_id: str, project_id: str, workspace
         persist_analysis_record_for_status(status)
         projection["profile_artifact"] = status["results"]["forensic_analysis"]["communicational_profile"]
         return projection
-    except (EvidenceBoardError, ForensicLensError) as exc:
+    except (EvidenceBoardError, ForensicLensError, TextIngestionError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

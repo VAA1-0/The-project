@@ -18,21 +18,41 @@ type MediaProfile = { schema: string; families: MediaProfileFamily[]; timestampe
 type MediaLens = { status: string; board_revision: number; limitations: string[]; summary: { evidence: number; claims: number; confirmed_evidence: number; source_time_anchored: number; visual: number; coordinate_anchored: number }; profile: { media: MediaProfile }; evidence: BoardEvidence[]; claims: BoardClaim[] };
 type CommunicationPresenter = { label: string; status: string; confidence?: number; source_artifact?: string; qualification?: string; selection_reason?: string; rejected_layers?: string[] };
 type CommunicationInputTraceback = { text?: { selected_layer?: string; selection_reason?: string; rejected_layers?: string[]; source_artifact?: string }; presenter?: CommunicationPresenter };
-type CommunicationRecord = { record_id: string; start: number; end: number; text?: unknown; presenter?: CommunicationPresenter; class: string; rationale?: string; producer?: string; input_traceback?: CommunicationInputTraceback; source_artifact: string; review_state: string; truth_status?: string; source_text?: string; target_text?: string; process_type?: string; participants?: unknown; mood?: string; modality?: unknown; theme?: string; accounts?: unknown; [key: string]: unknown };
-type CommunicationUtterance = { utterance_id: string; start: number; end: number; text: string; speaker_id: string; presenter?: CommunicationPresenter; speech_act: string; argument_role: string; epistemic_status: string; truth_status: string; source_artifact: string };
-type ArgumentGraph = { schema: string; nodes: Array<{ node_id: string; text: string; speaker_id: string; presenter?: CommunicationPresenter; temporal_scope: { start: number; end: number }; speech_act: string; argument_role: string; epistemic_status: string; truth_status: string; review_state: string; method?: string }>; edges: Array<{ edge_id: string; source_node_id: string; target_node_id: string; relation: string; epistemic_status: string; independence: string; review_state: string }>; qualification: string };
-type CommunicationProfile = { schema: string; ontology: { pack_id: string; version: string; source_crosswalk: string }; families: MediaProfileFamily[]; records_by_family: Record<string, CommunicationRecord[]>; utterances: CommunicationUtterance[]; argument_graph: ArgumentGraph; maturity_precedence?: { text: string[]; presenter: string[]; rule: string }; summary: { families: number; fields: number; available_fields: number; utterances: number; argument_nodes: number; argument_edges: number }; qualification: string };
+type CommunicationRecord = { record_id: string; start: number; end: number; text?: unknown; presenter?: CommunicationPresenter; class: string; rationale?: string; producer?: string; input_traceback?: CommunicationInputTraceback; source_artifact: string; source_pointer?: { text_range?: { start_char?: number; end_char?: number } }; temporal_anchor_valid?: boolean; review_state: string; truth_status?: string; source_text?: string; target_text?: string; process_type?: string; participants?: unknown; mood?: string; modality?: unknown; theme?: string; accounts?: unknown; [key: string]: unknown };
+type CommunicationUtterance = { utterance_id: string; start: number; end: number; text: string; speaker_id: string; presenter?: CommunicationPresenter; speech_act: string; argument_role: string; epistemic_status: string; truth_status: string; source_artifact: string; temporal_anchor_valid?: boolean; source_pointer?: { text_range?: { start_char?: number; end_char?: number } } };
+type ArgumentGraph = { schema: string; nodes: Array<{ node_id: string; text: string; speaker_id: string; presenter?: CommunicationPresenter; temporal_scope: { start: number; end: number }; speech_act: string; argument_role: string; epistemic_status: string; truth_status: string; review_state: string; method?: string; temporal_anchor_valid?: boolean; source_pointer?: { text_range?: { start_char?: number; end_char?: number } } }>; edges: Array<{ edge_id: string; source_node_id: string; target_node_id: string; relation: string; epistemic_status: string; independence: string; review_state: string }>; qualification: string };
+type TopicOccurrence = { record_id: string; text: string; speaker_id?: string; narrative_agent_ids?: string[]; scene_ids?: string[]; temporal_scope?: { start?: number; end?: number }; temporal_anchor_valid?: boolean; source_pointer?: { source_id?: string; source_version_id?: string; text_range?: { text_version_id?: string; start_char?: number; end_char?: number } }; source_artifact?: string };
+type TopicCandidate = { candidate_id: string; label: string; generated_label?: string; status: string; review_state?: string; review_correction_id?: string; thread_description?: string; review_note?: string; document_frequency: number; coverage_ratio: number; speaker_ids: string[]; narrative_agent_ids: string[]; occurrences: TopicOccurrence[]; qualification: string };
+type TopicThreadDecision = "revise" | "confirm" | "reject";
+type TopicThreadEdit = { label: string; description: string; reviewNote: string };
+type ConfirmedTopic = { topic_id: string; label: string; definition: string; inclusion_criteria: string[]; exclusion_criteria: string[]; candidate_ids: string[]; decision_receipt_id: string; source_record_ids: string[]; occurrence_count: number; review_state: string; qualification: string };
+type TopicAggregate = { aggregate_id: string; metric: string; subject_id: string; topic_candidate_id: string; topic_label: string; occurrence_count: number; source_record_ids: string[]; review_state: string; qualification: string };
+type TopicModel = { schema: string; companion_schema_version: string; status: string; method: string; method_state: string; producer?: { producer_id: string; source_artifact?: string | null; artifact_sha256?: string | null; fallback_used: boolean; reason?: string }; candidate_policy?: { schema: string; phrase_precedence: string; proper_name_policy: string; low_information_policy: string; excluded_count: number }; excluded_candidates?: Array<{ candidate_id: string; label: string; reason: string; document_frequency: number; source_record_ids: string[] }>; corpus: { unit_count: number; token_count: number; source_linked: boolean }; topic_candidates: TopicCandidate[]; confirmed_topics?: ConfirmedTopic[]; aggregates: Record<string, string>; aggregate_records?: TopicAggregate[]; limitations: string[] };
+type CommunicationProfile = { schema: string; ontology: { pack_id: string; version: string; source_crosswalk: string }; families: MediaProfileFamily[]; records_by_family: Record<string, CommunicationRecord[]>; utterances: CommunicationUtterance[]; argument_graph: ArgumentGraph; topic_model?: TopicModel; maturity_precedence?: { text: string[]; presenter: string[]; rule: string }; summary: { families: number; fields: number; available_fields: number; utterances: number; argument_nodes: number; argument_edges: number }; qualification: string };
 type CommunicationLens = { status: string; board_revision: number; limitations: string[]; summary: { evidence: number; claims: number }; profile: { communication: CommunicationProfile } };
+type TextSourceEntry = { source_key: string; title?: string; original_filename?: string; adapter_id?: string; admitted_at?: string; sentence_count?: number; canonical_codepoints?: number };
+type TextSourceManifest = { schema: string; sources: TextSourceEntry[]; updated_at?: string };
+type CanonicalTextSource = { source: { title?: string; original_sha256?: string }; representation: { text: string; codepoint_length?: number } };
+type SelectedTextSource = { payload: CanonicalTextSource; startChar: number; endChar: number };
 type BehavioralPoint = { name: string; x: number; y: number; confidence?: number; occluded?: boolean; velocity_x?: number; velocity_y?: number; movement?: number };
 type BehavioralRecord = { record_id: string; family: string; label: string; source_interval: { start: number; end: number }; bbox?: { x: number; y: number; w: number; h: number }; keypoints?: BehavioralPoint[]; origin?: { x: number; y: number }; direction?: { x: number; y: number }; cone_degrees?: number; target?: { kind?: string; ref?: string; label?: string; intersection_state?: string }; subject_ref?: string; confidence?: number; authority: string; maturity: string; traceback_refs: string[]; qualification?: string; spatially_renderable?: boolean };
 type BehavioralProfile = { schema: string; status: string; summary: { available_fields: number; measurement_count: number; source_timed: number; spatially_anchored: number; candidate_only: number; mature_confirmed?: number }; availability: Record<string, string>; families: Record<string, BehavioralRecord[]>; timeline: BehavioralRecord[]; governance: Record<string, unknown>; limitations: string[] };
 type BehavioralLens = { status: string; board_revision: number; limitations: string[]; profile: { behavioral: BehavioralProfile } };
+
+function hasOperationalTopicModel(lens?: CommunicationLens): boolean {
+  return lens?.profile?.communication?.topic_model?.schema === "datascene.topic_model_projection.v2";
+}
 
 function formatSourceClock(value: number): string {
   if (!Number.isFinite(value) || value < 0) return "0:00";
   const minutes = Math.floor(value / 60);
   const seconds = Math.floor(value % 60);
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+function communicationSourceLabel(row: { start: number; temporal_anchor_valid?: boolean; source_pointer?: { text_range?: { start_char?: number; end_char?: number } } }): string {
+  return row.temporal_anchor_valid === false
+    ? `Text ${row.source_pointer?.text_range?.start_char ?? "?"}–${row.source_pointer?.text_range?.end_char ?? "?"}`
+    : `${Number(row.start || 0).toFixed(3)}s`;
 }
 type CandidateFilter = "all" | "coordinates" | "eligible" | "admitted" | "audio" | "visual";
 type EvidenceScope = "all" | "characters" | "objects" | "audio";
@@ -152,7 +172,7 @@ function CommunicationRecordRow({ familyId, row, knownCharacters, onSeek, onSave
     finally { setSaving(false); }
   };
   return <div data-communication-record={row.record_id} className="grid w-full grid-cols-[86px_150px_140px_minmax(240px,1fr)_minmax(180px,.8fr)_110px] gap-2 border-b border-white/5 p-2 text-left hover:bg-white/[.03]">
-    <button className="text-left font-mono text-cyan-200 hover:underline" onClick={() => onSeek(Number(row.start || 0))}>{Number(row.start || 0).toFixed(3)}s</button>
+    <button disabled={row.temporal_anchor_valid === false} className="text-left font-mono text-cyan-200 enabled:hover:underline disabled:cursor-default" onClick={() => row.temporal_anchor_valid !== false && onSeek(Number(row.start || 0))}>{communicationSourceLabel(row)}</button>
     <span data-communication-presenter-editor="true">
       {editing ? <span className="block rounded border border-cyan-400/30 bg-black/30 p-1">
         <select autoFocus aria-label="Known characters" className="w-full rounded border border-white/15 bg-[#101113] px-2 py-1 text-slate-100 outline-none focus:border-cyan-300" value={characterChoice} onChange={event => { const value = event.target.value; setCharacterChoice(value); if (value !== "__open__") setDraft(value); }}>
@@ -170,15 +190,91 @@ function CommunicationRecordRow({ familyId, row, knownCharacters, onSeek, onSave
   </div>;
 }
 
-function CommunicationProfileView({ profile, knownCharacters, onSeek, onSavePresenter, onSaveAttributes }: { profile: CommunicationProfile; knownCharacters: string[]; onSeek: (seconds: number) => void; onSavePresenter: (row: CommunicationRecord, presenter: string) => Promise<void>; onSaveAttributes: (familyId: string, row: CommunicationRecord, values: Partial<{ class: string; evidence: string; basis: string }>) => Promise<void> }) {
+function TopicCandidateView({ candidate, onSeek, onOpenText, onReview }: { candidate: TopicCandidate; onSeek: (seconds: number) => void; onOpenText: (occurrence: TopicOccurrence) => Promise<void>; onReview: (candidate: TopicCandidate, decision: TopicThreadDecision, edit: TopicThreadEdit) => Promise<void> }) {
+  const [label, setLabel] = useState(candidate.label);
+  const [description, setDescription] = useState(candidate.thread_description || "");
+  const [reviewNote, setReviewNote] = useState(candidate.review_note || "");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setLabel(candidate.label), [candidate.label]);
+  useEffect(() => setDescription(candidate.thread_description || ""), [candidate.thread_description]);
+  useEffect(() => setReviewNote(candidate.review_note || ""), [candidate.review_note]);
+  const review = async (decision: TopicThreadDecision) => {
+    setSaving(true);
+    try { await onReview(candidate, decision, { label: label.trim(), description: description.trim(), reviewNote: reviewNote.trim() }); }
+    finally { setSaving(false); }
+  };
+  return <details className="border-b border-white/5">
+    <summary className="grid cursor-pointer grid-cols-[minmax(160px,1fr)_100px_100px_minmax(180px,1fr)] gap-2 p-3"><span className="font-semibold text-cyan-100">{candidate.label}</span><span>{candidate.document_frequency} units</span><span>{(candidate.coverage_ratio * 100).toFixed(1)}%</span><span className="text-slate-500">{candidate.status.replaceAll("_", " ")} · {candidate.speaker_ids.length ? `speakers: ${candidate.speaker_ids.join(", ")}` : candidate.narrative_agent_ids.length ? `Narrative Agents: ${candidate.narrative_agent_ids.join(", ")}` : "role aggregate unavailable"}</span></summary>
+    <div data-topic-thread-editor="true" className="grid gap-2 border-t border-white/5 p-2 md:grid-cols-2">
+      <label className="text-[10px] uppercase text-slate-500">Thread label<input aria-label={`Topic label for ${candidate.generated_label || candidate.label}`} value={label} onChange={event => setLabel(event.target.value)} className="mt-1 w-full rounded border border-white/15 bg-[#101113] px-2 py-1 text-xs normal-case text-slate-100" /></label>
+      <label className="text-[10px] uppercase text-slate-500">Correction note<input aria-label={`Topic correction note for ${candidate.generated_label || candidate.label}`} value={reviewNote} onChange={event => setReviewNote(event.target.value)} className="mt-1 w-full rounded border border-white/15 bg-[#101113] px-2 py-1 text-xs normal-case text-slate-100" placeholder="Optional analytical note" /></label>
+      <label className="text-[10px] uppercase text-slate-500 md:col-span-2">Thread description<textarea aria-label={`Topic description for ${candidate.generated_label || candidate.label}`} value={description} onChange={event => setDescription(event.target.value)} className="mt-1 min-h-14 w-full rounded border border-white/15 bg-[#101113] px-2 py-1 text-xs normal-case text-slate-100" placeholder="Describe or qualify this exploratory topic thread" /></label>
+      <div className="flex flex-wrap gap-2 md:col-span-2"><button disabled={saving || !label.trim()} onClick={() => void review("revise")} className="rounded border border-cyan-500/40 px-2 py-1 text-cyan-200 disabled:opacity-40">Save thread</button><button disabled={saving || !label.trim()} title="Promote this thread into the governed topic codebook" onClick={() => void review("confirm")} className="rounded border border-emerald-500/40 px-2 py-1 text-emerald-200 disabled:opacity-40">Confirm for codebook</button><button disabled={saving} onClick={() => void review("reject")} className="rounded border border-rose-500/40 px-2 py-1 text-rose-200 disabled:opacity-40">Reject</button><span className="self-center text-[10px] text-slate-500">Saving a thread does not confirm it.</span></div>
+    </div>
+    <div className="border-t border-white/5">{candidate.occurrences.map((occurrence, index) => {
+      const start = Number(occurrence.temporal_scope?.start || 0);
+      const sourceLabel = occurrence.temporal_anchor_valid === false ? `Text ${occurrence.source_pointer?.text_range?.start_char ?? "?"}–${occurrence.source_pointer?.text_range?.end_char ?? "?"}` : `${start.toFixed(3)}s`;
+      return <button key={`${candidate.candidate_id}:${occurrence.record_id}:${index}`} className="grid w-full grid-cols-[110px_1fr_150px] gap-2 border-t border-white/5 p-2 text-left hover:bg-white/[.03]" onClick={() => occurrence.temporal_anchor_valid === false ? void onOpenText(occurrence) : onSeek(start)}><span className="font-mono text-cyan-200">{sourceLabel}</span><span>{occurrence.text}</span><span className="text-slate-500">{occurrence.temporal_anchor_valid === false ? "Open textual source" : occurrence.source_artifact}</span></button>;
+    })}</div>
+  </details>;
+}
+
+function TopicModelView({ model, onSeek, onOpenText, onReview }: { model: TopicModel; onSeek: (seconds: number) => void; onOpenText: (occurrence: TopicOccurrence) => Promise<void>; onReview: (candidate: TopicCandidate, decision: TopicThreadDecision, edit: TopicThreadEdit) => Promise<void> }) {
+  return <details data-communication-topic-model="true" className="mb-2 rounded border border-white/10 bg-black/15">
+    <summary className="flex cursor-pointer list-none items-center justify-between p-3 font-semibold text-slate-200">
+      <span>Topic model</span>
+      <span className="text-[10px] font-normal text-slate-500">{model.status.replaceAll("_", " ")} · {model.topic_candidates.length} candidates</span>
+    </summary>
+    <div className="space-y-2 border-t border-white/10 p-2">
+      <details data-topic-model-child="corpus-method" className="rounded border border-white/10 bg-black/15">
+        <summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Corpus and method</span><span className="text-[10px] font-normal text-slate-500">{model.method_state.replaceAll("_", " ")}</span></summary>
+        <div className="grid gap-2 border-t border-white/10 p-3 md:grid-cols-2">
+          <div><span className="block text-[10px] uppercase text-slate-500">Method</span><span>{model.method}</span></div>
+          <div><span className="block text-[10px] uppercase text-slate-500">Corpus</span><span>{model.corpus.unit_count} units · {model.corpus.token_count} tokens</span></div>
+          <div><span className="block text-[10px] uppercase text-slate-500">Source linkage</span><span>{model.corpus.source_linked ? "Source-linked" : "Not source-linked"}</span></div>
+          <div><span className="block text-[10px] uppercase text-slate-500">Schema</span><span>Topic Analysis {model.companion_schema_version}</span></div>
+          <div><span className="block text-[10px] uppercase text-slate-500">Existing producer</span><span>{model.producer?.producer_id || "Unavailable"}</span></div>
+          <div><span className="block text-[10px] uppercase text-slate-500">Producer artifact</span><span>{model.producer?.source_artifact || model.producer?.reason || "Not reported"}</span></div>
+        </div>
+        {model.candidate_policy && <details data-topic-candidate-filtering="true" className="mx-3 mb-3 rounded border border-white/10"><summary className="flex cursor-pointer justify-between p-2 text-slate-300"><span>Candidate filtering</span><span className="text-[10px] text-slate-500">{model.candidate_policy.excluded_count} excluded</span></summary><div className="border-t border-white/10 p-2 text-slate-400"><div>Phrase precedence: {model.candidate_policy.phrase_precedence.replaceAll("_", " ")}</div><div>Proper names: {model.candidate_policy.proper_name_policy.replaceAll("_", " ")}</div><div>Low-information terms: {model.candidate_policy.low_information_policy.replaceAll("_", " ")}</div>{(model.excluded_candidates || []).length > 0 && <div className="mt-2 grid grid-cols-[minmax(120px,1fr)_minmax(180px,1fr)_80px] gap-2 border-t border-white/5 pt-2 text-[10px] uppercase text-slate-500"><span>Excluded evidence</span><span>Reason</span><span>Units</span>{(model.excluded_candidates || []).map(row => <span key={row.candidate_id} className="contents normal-case"><span className="text-slate-300">{row.label}</span><span>{row.reason.replaceAll("_", " ")}</span><span>{row.document_frequency}</span></span>)}</div>}</div></details>}
+      </details>
+      <details data-topic-model-child="candidates" className="rounded border border-white/10 bg-black/15">
+        <summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Topic candidates</span><span className="text-[10px] font-normal text-slate-500">{model.confirmed_topics?.length || 0} confirmed · {model.topic_candidates.length} candidates</span></summary>
+        <div className="max-h-[430px] overflow-auto border-t border-white/10">
+          {(model.confirmed_topics || []).length > 0 && <div data-topic-codebook="true" className="border-b border-emerald-500/20 bg-emerald-950/10 p-3"><div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">Confirmed topic codebook</div>{(model.confirmed_topics || []).map(topic => <details key={topic.topic_id} className="rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer justify-between p-2 text-emerald-100"><span>{topic.label}</span><span className="text-[10px] text-slate-500">{topic.occurrence_count} source records</span></summary><div className="grid gap-2 border-t border-white/10 p-2 text-slate-300 md:grid-cols-[120px_1fr]"><span className="text-slate-500">Definition</span><span>{topic.definition}</span><span className="text-slate-500">Include</span><span>{topic.inclusion_criteria.join(" · ")}</span><span className="text-slate-500">Exclude</span><span>{topic.exclusion_criteria.join(" · ")}</span><span className="text-slate-500">Decision receipt</span><code className="break-all text-[10px] text-slate-400">{topic.decision_receipt_id}</code></div></details>)}</div>}
+          {model.topic_candidates.length ? model.topic_candidates.map(candidate => <TopicCandidateView key={candidate.candidate_id} candidate={candidate} onSeek={onSeek} onOpenText={onOpenText} onReview={onReview} />) : <div className="p-4 text-slate-400">No topic candidates are available from the active producer. The Topic model remains visible and reports unavailable rather than disappearing.</div>}
+        </div>
+      </details>
+      <details data-topic-model-child="aggregates" className="rounded border border-white/10 bg-black/15">
+        <summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Speaker, Narrative Agent and scene topics</span><span className="text-[10px] font-normal text-slate-500">{model.aggregate_records?.length || 0} source-linked candidates</span></summary>
+        <div className="border-t border-white/10">
+          {Object.entries(model.aggregates).map(([metric, state]) => {
+            const rows = (model.aggregate_records || []).filter(row => row.metric === metric);
+            return <details key={metric} data-topic-aggregate={metric} className="border-b border-white/5">
+              <summary className="flex cursor-pointer justify-between p-3 text-slate-300"><span>{metric.replaceAll("_", " ")}</span><span className="text-[10px] text-slate-500">{state.replaceAll("_", " ")} · {rows.length}</span></summary>
+              {rows.length ? <div className="border-t border-white/5"><div className="grid grid-cols-[minmax(140px,1fr)_minmax(140px,1fr)_100px] gap-2 bg-[#17191c] p-2 text-[10px] uppercase text-slate-500"><span>Source role</span><span>Topic candidate</span><span>Occurrences</span></div>{rows.map(row => <div key={row.aggregate_id} title={row.qualification} className="grid grid-cols-[minmax(140px,1fr)_minmax(140px,1fr)_100px] gap-2 border-t border-white/5 p-2 text-slate-300"><span>{row.subject_id}</span><span className="text-cyan-100">{row.topic_label}</span><span>{row.occurrence_count}</span></div>)}</div> : <div className="border-t border-white/5 p-3 text-slate-500">No governed {metric.replaceAll("_", " ")} records are available.</div>}
+            </details>;
+          })}
+        </div>
+      </details>
+      <details data-topic-model-child="limitations" className="rounded border border-white/10 bg-black/15">
+        <summary className="cursor-pointer p-3 font-semibold text-slate-200">Scientific limitations</summary>
+        <ul className="list-disc space-y-1 border-t border-white/10 p-3 pl-8 text-slate-400">{model.limitations.map(item => <li key={item}>{item}</li>)}</ul>
+      </details>
+    </div>
+  </details>;
+}
+
+function CommunicationProfileView({ profile, knownCharacters, onSeek, onOpenText, onSavePresenter, onSaveAttributes, onReviewTopic }: { profile: CommunicationProfile; knownCharacters: string[]; onSeek: (seconds: number) => void; onOpenText: (occurrence: TopicOccurrence) => Promise<void>; onSavePresenter: (row: CommunicationRecord, presenter: string) => Promise<void>; onSaveAttributes: (familyId: string, row: CommunicationRecord, values: Partial<{ class: string; evidence: string; basis: string }>) => Promise<void>; onReviewTopic: (candidate: TopicCandidate, decision: TopicThreadDecision, edit: TopicThreadEdit) => Promise<void> }) {
   const nodeById = new Map(profile.argument_graph.nodes.map(node => [node.node_id, node]));
   const presenterLabel = (presenter?: CommunicationPresenter) => presenter?.label || "Unattributed speaker";
   return <div data-forensic-communication-profile="true" className="p-3">
     <div className="mb-3 rounded border border-white/10 bg-black/15 p-3"><div className="font-semibold text-violet-100">Communicational Profile</div><p className="mt-1 text-slate-400">Source-bound arguments, speech acts, discourse relations, SFL and narrative structures. Expression remains distinct from truth and intention.</p><div className="mt-2 text-slate-500">{profile.summary.available_fields}/{profile.summary.fields} fields available · {profile.summary.utterances} utterances · {profile.summary.argument_nodes} argument nodes</div>{profile.maturity_precedence && <details className="mt-3 rounded border border-white/10"><summary className="cursor-pointer p-2 text-slate-300">Input maturity precedence</summary><div className="grid grid-cols-[110px_1fr] gap-2 border-t border-white/10 p-2 text-slate-400"><span>Text</span><span>{profile.maturity_precedence.text.join(" → ").replaceAll("_", " ")}</span><span>Presenter</span><span>{profile.maturity_precedence.presenter.join(" → ").replaceAll("_", " ")}</span><span>Rule</span><span>{profile.maturity_precedence.rule}</span></div></details>}</div>
-    <details className="mb-3 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Selected source-layer traceback</span><span className="text-[10px] font-normal text-slate-500">{profile.records_by_family.argument_detection?.length || 0} utterances</span></summary><div className="max-h-80 overflow-auto border-t border-white/10">{(profile.records_by_family.argument_detection || []).map(row => <button key={`trace:${row.record_id}`} className="grid w-full grid-cols-[86px_1fr_1fr] gap-3 border-b border-white/5 p-2 text-left hover:bg-white/[.03]" onClick={() => onSeek(Number(row.start || 0))}><span className="font-mono text-cyan-200">{Number(row.start || 0).toFixed(3)}s</span><span><span className="block text-slate-200">Text · {row.input_traceback?.text?.selected_layer?.replaceAll("_", " ") || row.source_artifact}</span><span className="text-[10px] text-slate-500">{row.input_traceback?.text?.selection_reason}</span></span><span><span className="block text-slate-200">Presenter · {presenterLabel(row.presenter)}</span><span className="text-[10px] text-slate-500">{row.input_traceback?.presenter?.selection_reason}</span></span></button>)}</div></details>
+    <details className="mb-3 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Selected source-layer traceback</span><span className="text-[10px] font-normal text-slate-500">{profile.records_by_family.argument_detection?.length || 0} utterances</span></summary><div className="max-h-80 overflow-auto border-t border-white/10">{(profile.records_by_family.argument_detection || []).map(row => <button key={`trace:${row.record_id}`} disabled={row.temporal_anchor_valid === false} className="grid w-full grid-cols-[110px_1fr_1fr] gap-3 border-b border-white/5 p-2 text-left enabled:hover:bg-white/[.03] disabled:cursor-default" onClick={() => row.temporal_anchor_valid !== false && onSeek(Number(row.start || 0))}><span className="font-mono text-cyan-200">{communicationSourceLabel(row)}</span><span><span className="block text-slate-200">Text · {row.input_traceback?.text?.selected_layer?.replaceAll("_", " ") || row.source_artifact}</span><span className="text-[10px] text-slate-500">{row.input_traceback?.text?.selection_reason}</span></span><span><span className="block text-slate-200">Presenter · {presenterLabel(row.presenter)}</span><span className="text-[10px] text-slate-500">{row.input_traceback?.presenter?.selection_reason}</span></span></button>)}</div></details>
+    {profile.topic_model ? <TopicModelView model={profile.topic_model} onSeek={onSeek} onOpenText={onOpenText} onReview={onReviewTopic} /> : <details data-communication-topic-model="true" className="mb-2 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Topic model</span><span className="text-[10px] font-normal text-slate-500">loading</span></summary><div className="border-t border-white/10 p-4 text-slate-400">The persisted Communications profile predates Topic Analysis. Refreshing the lens will generate the local candidate projection.</div></details>}
     {profile.families.map(family => { const records = profile.records_by_family?.[family.family_id] || []; return <details key={family.family_id} className="mb-2 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer list-none items-center justify-between p-3 font-semibold text-slate-200"><span>{family.label}</span><span className="text-[10px] font-normal text-slate-500">{records.length} source-linked records</span></summary><div className="border-t border-white/10">{records.length > 0 ? <><div className="grid grid-cols-[86px_150px_140px_minmax(240px,1fr)_minmax(180px,.8fr)_110px] gap-2 border-b border-white/10 bg-[#17191c] p-2 text-[10px] uppercase tracking-wide text-slate-500"><span>Source</span><span>Presenter</span><span>Class</span><span>Evidence</span><span>Basis</span><span className="text-right">Action</span></div><div className="max-h-[430px] overflow-auto">{records.map(row => <CommunicationRecordRow key={row.record_id} familyId={family.family_id} row={row} knownCharacters={knownCharacters} onSeek={onSeek} onSavePresenter={onSavePresenter} onSaveAttributes={onSaveAttributes} />)}</div></> : <div className="p-3 text-slate-400"><div>No source-linked analytical records are available.</div>{family.observations.map(row => <div key={row.label} className="mt-2 text-slate-500"><span className="text-slate-300">{row.label}:</span> {row.qualification || `${row.status.replaceAll("_", " ")} — producer: ${row.source_artifact}`}</div>)}</div>}</div></details>; })}
-    <details className="mb-2 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Argument Graph</span><span className="text-[10px] font-normal text-slate-500">{profile.argument_graph.nodes.length} nodes · {profile.argument_graph.edges.length} relations</span></summary><div className="border-t border-white/10"><p className="p-3 text-slate-500">{profile.argument_graph.qualification}</p><div className="max-h-96 overflow-auto"><div className="grid grid-cols-[86px_150px_110px_120px_1fr] gap-2 bg-[#17191c] p-2 text-[10px] uppercase text-slate-500"><span>Source</span><span>Presenter</span><span>Argument</span><span>Speech act</span><span>Represented wording</span></div>{profile.argument_graph.nodes.map(node => <button key={node.node_id} className="grid w-full grid-cols-[86px_150px_110px_120px_1fr] gap-2 border-t border-white/5 p-2 text-left hover:bg-white/[.03]" onClick={() => onSeek(node.temporal_scope.start)}><span className="font-mono text-cyan-200">{node.temporal_scope.start.toFixed(3)}s</span><span><span className="block text-slate-200">{presenterLabel(node.presenter)}</span><span className="text-[10px] text-slate-500">{node.presenter?.status?.replaceAll("_", " ")}</span></span><span className="text-amber-200">{node.argument_role}</span><span>{node.speech_act}</span><span className="text-slate-200">{node.text}</span></button>)}</div>{profile.argument_graph.edges.length > 0 && <details className="m-3 rounded border border-white/10"><summary className="cursor-pointer p-2 text-slate-300">Argument relations · {profile.argument_graph.edges.length}</summary>{profile.argument_graph.edges.map(edge => { const source = nodeById.get(edge.source_node_id); const target = nodeById.get(edge.target_node_id); return <button key={edge.edge_id} className="grid w-full grid-cols-[1fr_110px_1fr_110px] gap-2 border-t border-white/5 p-2 text-left text-slate-400 hover:bg-white/[.03]" onClick={() => source && onSeek(source.temporal_scope.start)}><span><span className="block text-slate-200">{source?.text || edge.source_node_id}</span><span className="text-[10px]">{presenterLabel(source?.presenter)}</span></span><span className="text-amber-200">{edge.relation}</span><span className="text-slate-200">{target?.text || edge.target_node_id}</span><span>{edge.independence.replaceAll("_", " ")}</span></button>; })}</details>}</div></details>
-    <details className="rounded border border-white/10 bg-black/15"><summary className="cursor-pointer p-3 font-semibold text-slate-200">Utterance timeline · {profile.utterances.length}</summary><div className="max-h-80 overflow-auto border-t border-white/10">{profile.utterances.map(row => <button key={row.utterance_id} className="grid w-full grid-cols-[90px_120px_120px_1fr] gap-2 border-b border-white/5 p-2 text-left hover:bg-white/[.03]" onClick={() => onSeek(row.start)}><span className="font-mono text-cyan-200">{row.start.toFixed(3)}s</span><span>{row.speech_act}</span><span>{row.argument_role}</span><span>{row.text}</span></button>)}</div></details>
+    <details className="mb-2 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer justify-between p-3 font-semibold text-slate-200"><span>Argument Graph</span><span className="text-[10px] font-normal text-slate-500">{profile.argument_graph.nodes.length} nodes · {profile.argument_graph.edges.length} relations</span></summary><div className="border-t border-white/10"><p className="p-3 text-slate-500">{profile.argument_graph.qualification}</p><div className="max-h-96 overflow-auto"><div className="grid grid-cols-[110px_150px_110px_120px_1fr] gap-2 bg-[#17191c] p-2 text-[10px] uppercase text-slate-500"><span>Source</span><span>Presenter</span><span>Argument</span><span>Speech act</span><span>Represented wording</span></div>{profile.argument_graph.nodes.map(node => <button key={node.node_id} disabled={node.temporal_anchor_valid === false} className="grid w-full grid-cols-[110px_150px_110px_120px_1fr] gap-2 border-t border-white/5 p-2 text-left enabled:hover:bg-white/[.03] disabled:cursor-default" onClick={() => node.temporal_anchor_valid !== false && onSeek(node.temporal_scope.start)}><span className="font-mono text-cyan-200">{communicationSourceLabel({ start: node.temporal_scope.start, temporal_anchor_valid: node.temporal_anchor_valid, source_pointer: node.source_pointer })}</span><span><span className="block text-slate-200">{presenterLabel(node.presenter)}</span><span className="text-[10px] text-slate-500">{node.presenter?.status?.replaceAll("_", " ")}</span></span><span className="text-amber-200">{node.argument_role}</span><span>{node.speech_act}</span><span className="text-slate-200">{node.text}</span></button>)}</div>{profile.argument_graph.edges.length > 0 && <details className="m-3 rounded border border-white/10"><summary className="cursor-pointer p-2 text-slate-300">Argument relations · {profile.argument_graph.edges.length}</summary>{profile.argument_graph.edges.map(edge => { const source = nodeById.get(edge.source_node_id); const target = nodeById.get(edge.target_node_id); return <button key={edge.edge_id} disabled={!source || source.temporal_anchor_valid === false} className="grid w-full grid-cols-[1fr_110px_1fr_110px] gap-2 border-t border-white/5 p-2 text-left text-slate-400 enabled:hover:bg-white/[.03] disabled:cursor-default" onClick={() => source && source.temporal_anchor_valid !== false && onSeek(source.temporal_scope.start)}><span><span className="block text-slate-200">{source?.text || edge.source_node_id}</span><span className="text-[10px]">{presenterLabel(source?.presenter)}</span></span><span className="text-amber-200">{edge.relation}</span><span className="text-slate-200">{target?.text || edge.target_node_id}</span><span>{edge.independence.replaceAll("_", " ")}</span></button>; })}</details>}</div></details>
+    <details className="rounded border border-white/10 bg-black/15"><summary className="cursor-pointer p-3 font-semibold text-slate-200">Source-linked contributions · {profile.utterances.length}</summary><div className="max-h-80 overflow-auto border-t border-white/10">{profile.utterances.map(row => <button key={row.utterance_id} disabled={row.temporal_anchor_valid === false} className="grid w-full grid-cols-[110px_120px_120px_1fr] gap-2 border-b border-white/5 p-2 text-left enabled:hover:bg-white/[.03] disabled:cursor-default" onClick={() => row.temporal_anchor_valid !== false && onSeek(row.start)}><span className="font-mono text-cyan-200">{communicationSourceLabel(row)}</span><span>{row.speech_act}</span><span>{row.argument_role}</span><span>{row.text}</span></button>)}</div></details>
   </div>;
 }
 
@@ -194,6 +290,12 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
   const [mediaLensState, setMediaLensState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [communicationLens, setCommunicationLens] = useState<CommunicationLens | null>(null);
   const [communicationLensState, setCommunicationLensState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [textSourceManifest, setTextSourceManifest] = useState<TextSourceManifest | null>(null);
+  const [textSourcesOpen, setTextSourcesOpen] = useState(false);
+  const [selectedTextSource, setSelectedTextSource] = useState<SelectedTextSource | null>(null);
+  const [directTextDraft, setDirectTextDraft] = useState("");
+  const [directTextTitle, setDirectTextTitle] = useState("");
+  const [textAdmissionState, setTextAdmissionState] = useState<"idle" | "saving" | "error">("idle");
   const [behavioralLens, setBehavioralLens] = useState<BehavioralLens | null>(null);
   const [behavioralLensState, setBehavioralLensState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -311,7 +413,10 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
   }, [projectId, sessionScope, sessionToken, workspaceId]);
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const execute = async () => {
-      const response = await forensicFetch(`${API_CONFIG.BASE_URL}${path}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}`, ...(init.headers || {}) } });
+      const headers = new Headers(init.headers);
+      if (!(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+      headers.set("Authorization", `Bearer ${sessionToken}`);
+      const response = await forensicFetch(`${API_CONFIG.BASE_URL}${path}`, { ...init, headers });
       const body = await response.json().catch(() => ({})); if (!response.ok) { const error = new Error(body.detail || `Request failed (${response.status})`) as Error & { status?: number }; error.status = response.status; throw error; } return body;
     };
     if ((init.method || "GET").toUpperCase() !== "GET") return execute();
@@ -347,9 +452,10 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
         // into an unavailable one.
         try { eventBus.emit("behavioralForensicProfileChanged", { videoId: activeAnalysisId, profile: persistedLenses.behavioral.profile.behavioral }); } catch { /* projection remains available */ }
       }
+      const persistedCommunicationReady = hasOperationalTopicModel(persistedLenses.communication);
       if (persistedLenses.communication?.profile?.communication) {
         setCommunicationLens(persistedLenses.communication);
-        setCommunicationLensState("ready");
+        setCommunicationLensState(persistedCommunicationReady ? "ready" : "loading");
       }
       if (persistedLenses.media?.profile?.media) {
         setMediaLens(persistedLenses.media);
@@ -358,6 +464,9 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
       setMessage("");
       setHydrationState("ready");
       recoveryAttempts.current = 0;
+      request(`/api/analysis/${activeAnalysisId}/communication/text-sources?${scope}`)
+        .then(value => { if (isCurrent()) setTextSourceManifest(value); })
+        .catch(error => { if (isCurrent()) setMessage(`Text sources: ${String(error)}`); });
     }
     catch (error) {
       if (!isCurrent()) return;
@@ -379,9 +488,14 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
         .then(value => { if (!isCurrent()) return; setBehavioralLens(value); try { eventBus.emit("behavioralForensicProfileChanged", { videoId: activeAnalysisId, profile: value.profile.behavioral }); } catch { /* projection remains available */ } setBehavioralLensState("ready"); })
         .catch(error => { if (isCurrent()) { setBehavioralLensState("unavailable"); setMessage(`Behavioral Forensics: ${String(error)}`); } });
     }
-    if (!persistedLenses.communication) {
+    if (!hasOperationalTopicModel(persistedLenses.communication)) {
       await request(`/api/forensic-board/${activeAnalysisId}/lenses/communication?${scope}`)
-        .then(value => { if (!isCurrent()) return; setCommunicationLens(value); setCommunicationLensState("ready"); })
+        .then(value => {
+          if (!isCurrent()) return;
+          setCommunicationLens(value);
+          setCommunicationLensState(hasOperationalTopicModel(value) ? "ready" : "unavailable");
+          if (!hasOperationalTopicModel(value)) setMessage("Communications Forensics returned without its operational Topic model projection.");
+        })
         .catch(error => { if (isCurrent()) { setCommunicationLensState("unavailable"); setMessage(`Communications Forensics: ${String(error)}`); } });
     }
     if (!persistedLenses.media) {
@@ -423,6 +537,7 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
     setCandidates([]);
     setMediaLens(null);
     setCommunicationLens(null);
+    setTextSourceManifest(null);
     setBehavioralLens(null);
     setCandidateHydrationState("deferred");
     setSharedEvidenceExpanded(false);
@@ -611,11 +726,95 @@ export default function ForensicEvidenceBoardPanel({ analysisId, videoId, projec
       throw error;
     }
   };
+  const saveTopicCandidateReview = async (candidate: TopicCandidate, decision: TopicThreadDecision, edit: TopicThreadEdit) => {
+    setMessage(`${decision === "confirm" ? "Confirming" : decision === "reject" ? "Rejecting" : "Saving"} Topic thread…`);
+    try {
+      const result = await request(`/api/projects/${encodeURIComponent(projectId)}/topic-candidate-corrections`, {
+        method: "POST",
+        body: JSON.stringify({
+          analysis_id: activeAnalysisId,
+          candidate_id: candidate.candidate_id,
+          decision,
+          label: edit.label || candidate.label,
+          description: edit.description,
+          review_note: edit.reviewNote,
+          producer_id: communicationLens?.profile.communication.topic_model?.producer?.producer_id,
+          producer_artifact_sha256: communicationLens?.profile.communication.topic_model?.producer?.artifact_sha256,
+          created_by: "analyst",
+        }),
+      });
+      await load();
+      setMessage(decision === "revise" ? `Topic thread saved as exploratory analyst work (${result.status || "saved"}).` : `Topic candidate ${decision === "confirm" ? "confirmed for the governed codebook" : "rejected"} as mature review data (${result.status || "saved"}).`);
+    } catch (error) {
+      setMessage(String(error));
+      throw error;
+    }
+  };
+  const refreshCommunicationAfterTextAdmission = async () => {
+    const scope = `project_id=${encodeURIComponent(projectId)}&workspace_id=${encodeURIComponent(workspaceId)}`;
+    const [manifest, lens] = await Promise.all([
+      request(`/api/analysis/${activeAnalysisId}/communication/text-sources?${scope}`),
+      request(`/api/forensic-board/${activeAnalysisId}/lenses/communication?${scope}&refresh=true`),
+    ]);
+    setTextSourceManifest(manifest);
+    setCommunicationLens(lens);
+    setCommunicationLensState("ready");
+  };
+  const admitDirectText = async () => {
+    if (!directTextDraft.trim()) return;
+    setTextAdmissionState("saving");
+    try {
+      const result = await request(`/api/analysis/${activeAnalysisId}/communication/text-input/admit`, {
+        method: "POST",
+        body: JSON.stringify({ project_id: projectId, workspace_id: workspaceId, text: directTextDraft, title: directTextTitle.trim() || "Direct textual input" }),
+      });
+      await refreshCommunicationAfterTextAdmission();
+      window.dispatchEvent(new CustomEvent("project-sources-changed"));
+      setDirectTextDraft("");
+      setDirectTextTitle("");
+      setTextAdmissionState("idle");
+      setMessage(result.status === "already_admitted" ? "This textual source was already admitted." : "Text admitted and Communications Forensics refreshed.");
+    } catch (error) { setTextAdmissionState("error"); setMessage(String(error)); }
+  };
+  const admitTextFile = async (file: File) => {
+    setTextAdmissionState("saving");
+    const form = new FormData();
+    form.append("project_id", projectId);
+    form.append("workspace_id", workspaceId);
+    form.append("file", file);
+    try {
+      const result = await request(`/api/analysis/${activeAnalysisId}/communication/text-sources/admit`, { method: "POST", body: form });
+      await refreshCommunicationAfterTextAdmission();
+      window.dispatchEvent(new CustomEvent("project-sources-changed"));
+      setTextAdmissionState("idle");
+      setMessage(result.status === "already_admitted" ? `${file.name} was already admitted.` : `${file.name} admitted and Communications Forensics refreshed.`);
+    } catch (error) { setTextAdmissionState("error"); setMessage(String(error)); }
+  };
+  const openTextOccurrence = async (occurrence: TopicOccurrence) => {
+    const versionId = occurrence.source_pointer?.source_version_id || occurrence.source_pointer?.text_range?.text_version_id || "";
+    const sourceKey = versionId.startsWith("sha256:") ? versionId.slice(7) : "";
+    const startChar = Number(occurrence.source_pointer?.text_range?.start_char);
+    const endChar = Number(occurrence.source_pointer?.text_range?.end_char);
+    if (!/^[0-9a-f]{64}$/.test(sourceKey) || !Number.isInteger(startChar) || !Number.isInteger(endChar)) {
+      setMessage("This textual occurrence has no reopenable canonical source pointer.");
+      return;
+    }
+    try {
+      const payload = await request(`/api/analysis/${activeAnalysisId}/communication/text-sources/${sourceKey}?project_id=${encodeURIComponent(projectId)}&workspace_id=${encodeURIComponent(workspaceId)}`) as CanonicalTextSource;
+      setSelectedTextSource({ payload, startChar, endChar });
+      setTextSourcesOpen(true);
+      setMessage("Opened the governed textual source at its canonical Unicode range.");
+    } catch (error) { setMessage(String(error)); }
+  };
+  const selectedCanonicalText = selectedTextSource?.payload.representation.text || "";
+  const selectedPreviewStart = selectedTextSource ? Math.max(0, selectedTextSource.startChar - 240) : 0;
+  const selectedPreviewEnd = selectedTextSource ? Math.min(selectedCanonicalText.length, selectedTextSource.endChar + 240) : 0;
+  const textSourceControls = <details open={textSourcesOpen} onToggle={event => setTextSourcesOpen(event.currentTarget.open)} data-communication-text-admission="true" data-communication-subdropdown="textual-sources" className="mb-2 rounded border border-white/10 bg-black/15"><summary className="flex cursor-pointer list-none items-center justify-between p-3 font-semibold text-slate-200"><span>Textual sources</span><span className="text-[10px] font-normal text-slate-500">{textSourceManifest?.sources.length || 0} admitted</span></summary><div className="border-t border-white/10 p-3"><p className="mb-3 text-slate-400">Admit direct Unicode, UTF-8/UTF-16 plain text, or PDF. Born-digital PDFs use embedded text; image-only pages use local English OCR. Original bytes and canonical page/text pointers remain inside the active project boundary.</p><div className="grid gap-2 md:grid-cols-[minmax(160px,.5fr)_minmax(280px,1fr)_auto]"><input aria-label="Text source title" className="rounded border border-white/10 bg-[#17191c] p-2" value={directTextTitle} onChange={event => setDirectTextTitle(event.target.value)} placeholder="Source title" /><textarea aria-label="Direct textual source" className="min-h-20 rounded border border-white/10 bg-[#17191c] p-2" value={directTextDraft} onChange={event => setDirectTextDraft(event.target.value)} placeholder="Paste governed textual source…" /><button disabled={!directTextDraft.trim() || textAdmissionState === "saving"} className="rounded border border-cyan-400/30 px-3 py-2 text-cyan-100 disabled:opacity-40" onClick={() => void admitDirectText()}>{textAdmissionState === "saving" ? "Admitting…" : "Admit text"}</button></div><div className="mt-3 flex items-center gap-3"><label className="cursor-pointer rounded border border-white/15 px-3 py-2 text-slate-200 hover:border-cyan-400/40"><span>Choose .txt or .pdf source</span><input type="file" accept=".txt,.pdf,text/plain,application/pdf" className="sr-only" disabled={textAdmissionState === "saving"} onChange={event => { const file = event.target.files?.[0]; if (file) void admitTextFile(file); event.currentTarget.value = ""; }} /></label><span className="text-slate-500">Scanned PDFs are OCR-derived and retain that qualification; other document adapters remain unavailable.</span></div>{textSourceManifest?.sources.length ? <div className="mt-3 max-h-44 overflow-auto rounded border border-white/10"><div className="grid grid-cols-[1fr_110px_100px] gap-2 bg-[#17191c] p-2 text-[10px] uppercase text-slate-500"><span>Source</span><span>Sentences</span><span>Adapter</span></div>{textSourceManifest.sources.map(source => <div key={source.source_key} className="grid grid-cols-[1fr_110px_100px] gap-2 border-t border-white/5 p-2"><span><span className="block text-slate-200">{source.title || source.original_filename || source.source_key.slice(0, 12)}</span><span className="font-mono text-[10px] text-slate-500">{source.source_key.slice(0, 16)}…</span></span><span>{source.sentence_count ?? "—"}</span><span>{source.adapter_id?.replaceAll("_", " ") || "—"}</span></div>)}</div> : null}{selectedTextSource && <section data-canonical-text-source-viewer="true" className="mt-3 rounded border border-cyan-400/20 bg-black/20"><header className="flex items-center justify-between border-b border-white/10 p-2"><span className="font-semibold text-cyan-100">{selectedTextSource.payload.source.title || "Governed textual source"}</span><span className="font-mono text-[10px] text-slate-500">Unicode {selectedTextSource.startChar}–{selectedTextSource.endChar}</span></header><pre className="max-h-64 overflow-auto whitespace-pre-wrap p-3 font-sans leading-relaxed text-slate-300">{selectedCanonicalText.slice(selectedPreviewStart, selectedTextSource.startChar)}<mark className="bg-amber-300/30 text-amber-100">{selectedCanonicalText.slice(selectedTextSource.startChar, selectedTextSource.endChar)}</mark>{selectedCanonicalText.slice(selectedTextSource.endChar, selectedPreviewEnd)}</pre></section>}</div></details>;
   const timelineView = <PanelDropdown title="Source timeline" meta={`${timelineRows.length} occurrences`}><div data-forensic-source-timeline="true"><div className="grid gap-2 p-3 md:grid-cols-2"><label className="text-slate-400">Evidence scope<select value={evidenceScope} onChange={event => setEvidenceScope(event.target.value as EvidenceScope)} className="mt-1 w-full rounded border border-white/10 bg-[#17191c] p-2 text-slate-100"><option value="characters">Character occurrences</option><option value="objects">Objects and props</option><option value="audio">Audio evidence</option><option value="all">All forensic evidence</option></select></label><div className="self-end text-slate-400">Every governed occurrence remains a distinct source-linked Forensic artefact.</div></div><div className="relative min-h-28 overflow-x-auto p-4"><div className="relative h-20 min-w-[900px] rounded bg-white/[.03]"><div className="absolute inset-y-0 w-px bg-amber-300" style={{ left: `${Math.min(100, Math.max(0, activeSourceTime / timelineDuration * 100))}%` }} />{timelineRows.map((row, index) => { const start = Number(row.temporal_scope?.start_seconds ?? row.temporal_scope?.start ?? 0); return <button key={row.id} title={`${row.label || "Forensic occurrence"} · ${sourceTimeText(row)}`} onClick={() => focusSource(row)} className={`absolute h-3 min-w-2 rounded border ${selectedCandidateId === row.id ? "border-white bg-cyan-300" : "border-cyan-300/60 bg-cyan-500/40"}`} style={{ left: `${start / timelineDuration * 100}%`, top: `${8 + (index % 5) * 13}px`, width: "8px" }} aria-label={`Open ${row.label || "Forensic occurrence"} at ${sourceTimeText(row)}`} />; })}</div><div className="mt-2 flex justify-between font-mono text-[10px] text-slate-500"><span>0:00</span><span>{Math.floor(timelineDuration / 60)}:{String(Math.round(timelineDuration % 60)).padStart(2, "0")}</span></div></div>{timelineRows.length === 0 && <div className="border-t border-white/10 p-4 text-slate-500">No source-timed evidence is available for this scope.</div>}</div></PanelDropdown>;
   const behavioralProfile = behavioralLens?.profile.behavioral;
   const behavioralLensSection = <PanelDropdown title="Behavioral lens" meta={behavioralLensState === "ready" ? behavioralLens?.status : behavioralLensState}><section data-forensic-behavioral-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Behavioral Forensics</div><h3 className="mt-1 font-semibold">Behavioral Profile</h3><p className="mt-1 text-slate-400">Source-timed movement, pose, line-of-sight, gesture and interaction measurements. Geometry never establishes intention or meaning.</p></div><span className="text-slate-400">{behavioralLensState === "ready" ? behavioralLens?.status : behavioralLensState}</span></div>{behavioralProfile && <div data-forensic-behavioral-profile="true" className="p-3"><div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">{Object.entries(behavioralProfile.availability).map(([family, state]) => <div key={family} className="rounded border border-white/10 bg-black/20 p-2"><div className="text-slate-300">{family.replaceAll("_", " ")}</div><div className={state === "measured" ? "mt-1 text-emerald-300" : "mt-1 text-amber-300"}>{state.replaceAll("_", " ")}</div></div>)}</div><div className="mb-2 text-slate-500">{behavioralProfile.summary.measurement_count} source-linked records · {behavioralProfile.summary.mature_confirmed || 0} mature confirmations first · {behavioralProfile.summary.spatially_anchored} spatial anchors</div><div className="max-h-[460px] overflow-auto rounded border border-white/10"><div className="sticky top-0 grid grid-cols-[90px_140px_160px_1fr_110px] gap-2 bg-[#17191c] p-2 text-[10px] uppercase tracking-wide text-slate-500"><span>Source</span><span>Family</span><span>Subject</span><span>Measurement</span><span>Action</span></div>{behavioralProfile.timeline.map(row => <div key={row.record_id} className={`grid grid-cols-[90px_140px_160px_1fr_110px] items-start gap-2 border-t p-2 ${row.maturity === "mature_confirmed" ? "border-emerald-400/20 bg-emerald-950/10" : "border-white/5"}`}><button className="text-left font-mono text-cyan-200 hover:underline" onClick={() => focusBehavioralSource(row)}>{formatSourceClock(row.source_interval.start)}</button><span className="text-violet-200">{row.family.replaceAll("_", " ")}</span><span>{row.subject_ref || "unresolved subject"}</span><span><span className="block text-slate-200">{row.label}</span><span className="text-[10px] text-slate-500">{row.authority.replaceAll("_", " ")} · {row.maturity.replaceAll("_", " ")}{row.target?.label ? ` · target candidate: ${row.target.label}` : ""}</span>{row.qualification && <span className="mt-1 block text-[10px] text-amber-200">{row.qualification}</span>}</span><button className="rounded border border-cyan-400/30 px-2 py-1 text-cyan-100" onClick={() => focusBehavioralSource(row)}>{row.spatially_renderable === false ? "Go to source" : "Show in Video"}</button></div>)}{behavioralProfile.timeline.length === 0 && <div className="p-4 text-slate-500">No Behavioral measurements are available. Unsupported families abstain; they are not reported as absent behavior.</div>}</div><details className="mt-3 rounded border border-white/10"><summary className="cursor-pointer p-2 text-slate-300">Scientific limitations and governance</summary><ul className="list-disc border-t border-white/10 p-3 pl-7 text-slate-400">{behavioralProfile.limitations.map(item => <li key={item}>{item}</li>)}</ul></details></div>}{behavioralLensState === "unavailable" && <div className="p-4 text-slate-400">The Behavioral Profile is unavailable in the running service. Existing forensic evidence remains unchanged.</div>}</section></PanelDropdown>;
   const mediaLensSection = <PanelDropdown title="Media lens" meta={mediaLensState === "ready" ? mediaLens?.status : mediaLensState}><section data-forensic-media-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Media Forensics</div><h3 className="mt-1 font-semibold">Media Profile</h3><p className="mt-1 text-slate-400">The source as a technically constructed and aesthetically organized media object.</p></div><span className="text-slate-400">{mediaLensState === "ready" ? mediaLens?.status : mediaLensState}</span></div>{mediaLens && <MediaProfileView profile={mediaLens.profile.media} boardRevision={mediaLens.board_revision} boardEvidence={mediaLens.summary.evidence} claims={mediaLens.summary.claims} limitations={mediaLens.limitations} onSeek={seconds => publishSourceTime(activeAnalysisId, seconds)} onAdmit={admitMediaObservation} />}{mediaLensState === "unavailable" && <div className="p-4 text-slate-400">The Media Profile is unavailable in the running analysis service. Existing Board evidence remains unchanged.</div>}</section></PanelDropdown>;
-  const communicationLensSection = <PanelDropdown title="Communications lens" meta={communicationLensState === "ready" ? communicationLens?.status : communicationLensState}><section data-forensic-communication-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Communicational Forensics</div><h3 className="mt-1 font-semibold">Communicational Profile</h3><p className="mt-1 text-slate-400">Arguments, pragmatic functions, discourse, SFL, narrative and multimodal communication.</p></div><span className="text-slate-400">{communicationLensState === "ready" ? communicationLens?.status : communicationLensState}</span></div>{communicationLens && <CommunicationProfileView profile={communicationLens.profile.communication} knownCharacters={knownCharacters} onSeek={seconds => publishSourceTime(activeAnalysisId, seconds)} onSavePresenter={saveCommunicationPresenter} onSaveAttributes={saveCommunicationAttributes} />}{communicationLensState === "unavailable" && <div className="p-4 text-slate-400">The Communicational Profile is unavailable. Existing Board evidence remains unchanged.</div>}</section></PanelDropdown>;
+  const communicationLensSection = <PanelDropdown title="Communications lens" meta={communicationLensState === "ready" ? communicationLens?.status : communicationLensState}><section data-forensic-communication-lens="true" className="bg-violet-950/5"><div className="flex items-center justify-between gap-3 border-b border-white/10 p-3"><div><div className="text-[10px] uppercase tracking-[.16em] text-violet-300">Communicational Forensics</div><h3 className="mt-1 font-semibold">Communicational Profile</h3><p className="mt-1 text-slate-400">Arguments, pragmatic functions, discourse, SFL, narrative and multimodal communication.</p></div><span className="text-slate-400">{communicationLensState === "ready" ? communicationLens?.status : communicationLensState}</span></div><div className="px-3 pt-3">{textSourceControls}</div>{communicationLens && <CommunicationProfileView profile={communicationLens.profile.communication} knownCharacters={knownCharacters} onSeek={seconds => publishSourceTime(activeAnalysisId, seconds)} onOpenText={openTextOccurrence} onSavePresenter={saveCommunicationPresenter} onSaveAttributes={saveCommunicationAttributes} onReviewTopic={saveTopicCandidateReview} />}{communicationLensState === "unavailable" && <div className="p-4 text-slate-400">The Communicational Profile is unavailable. Existing Board evidence remains unchanged.</div>}</section></PanelDropdown>;
 
   return <div data-vaa1-forensic-evidence-board="true" className="h-full overflow-auto bg-[#101113] p-4 text-xs text-slate-200">
     <header className="mb-4 rounded border border-violet-400/20 bg-violet-950/10 p-4">
